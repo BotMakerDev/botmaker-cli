@@ -1129,6 +1129,8 @@ public final class PluginValidator {
         }
         // A holder that is no simple class name was refused by the contract when the plugin declared it.
         String holder = value.holder();
+        // A set of records holds records the host declares from their components: no value of it is written.
+        if (value instanceof ManagedOpenSet.OfRecords) return problems;
         if (value instanceof ManagedOpenSet<?>) {
             // Each constant's initialiser is written as a value of the element type, so a host must write one.
             Class<?> element = value.type();

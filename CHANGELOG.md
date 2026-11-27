@@ -13,6 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `POST /pilot` with the bearer. `start --transport tailnet|funnel|quick-tunnel|lan` prints the pairing QR and link
   only to a terminal, never to a pipe. Exit 0 done, 1 refused, 2 no core.
 
+### Fixed
+
+- `plugin validate` no longer checks a set of records (`openSet(id).ofRecords()`, 2026-11-27) as constants of
+  `java.lang.Record`: the host declares its records from their components and writes no value of it.
+
 ## [0.14.4] — 2026-11-25
 
 ### Changed
