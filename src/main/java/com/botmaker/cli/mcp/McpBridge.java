@@ -95,6 +95,10 @@ public final class McpBridge {
 
     /** The bridge's own tool, listed beside Studio's: it answers while Studio is down. */
     static final String START = "start_studio";
+    /** Studio's tool that closes it; it answers before Studio has closed ({@code UiTools.quit}). */
+    static final String QUIT = "quit_studio";
+    /** How long start_studio, after a quit_studio this bridge passed on, waits for that Studio to leave the core. */
+    private static final Duration CLOSING = Duration.ofMinutes(1);
     /** Studio's sandbox home ({@code AppPaths.HOME_ENV}). */
     static final String HOME_ENV = "BOTMAKER_HOME";
     /** Studio's flag for its {@code ui} tool ({@code UiTools.FLAG_ENV}). */
@@ -148,6 +152,8 @@ public final class McpBridge {
     private volatile ObjectNode clientInit;
     /** The environment of the Studio this bridge last started; null before it started one. */
     private volatile Map<String, String> launchedWith;
+    /** When this bridge last passed on a quit_studio ({@link System#nanoTime}); 0 when it has not. */
+    private volatile long quitAt;
     /** The client said it is initialized: it may be told the tools changed. */
     private volatile boolean initialized;
     private volatile Connection connection;
@@ -327,6 +333,9 @@ public final class McpBridge {
                 reply(message, start(arguments.path("project").asText(""), arguments.path("home").asText(""),
                         arguments.path("ui").asBoolean(false)));
             } else {
+                if (method.equals("tools/call") && QUIT.equals(message.path("params").path("name").asText())) {
+                    quitAt = System.nanoTime();
+                }
                 forward(message);
             }
         } catch (IOException | RuntimeException failed) {
@@ -511,6 +520,20 @@ public final class McpBridge {
     private ObjectNode start(String project, String home, boolean ui) {
         Map<String, String> asked = environment(home, ui);
         Connection already = connect();
+        if (already != null && studioAttached(already) && quitAt != 0) {
+            // A Studio told to quit still holds its channel while it closes: wait it out rather than call it running.
+            long until = quitAt + CLOSING.toNanos();
+            while (already != null && studioAttached(already) && System.nanoTime() < until) {
+                try {
+                    Thread.sleep(poll);
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                already = connect();
+            }
+            quitAt = 0;
+        }
         if (already != null && studioAttached(already)) {
             // A sandbox asked of a Studio this bridge did not start with it would be the user's real folders.
             if (!asked.isEmpty() && !asked.equals(launchedWith)) {

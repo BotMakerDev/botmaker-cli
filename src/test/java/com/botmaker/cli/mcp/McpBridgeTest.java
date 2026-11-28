@@ -117,6 +117,30 @@ class McpBridgeTest {
     }
 
     @Test
+    void aStartJustAfterQuitStudioWaitsForTheClosingStudioToLeave(@TempDir Path dir) throws Exception {
+        int port = freePort();
+        studio = new FakeStudio(port, "a");
+        start(port, Optional.of(new McpBridge.Launch(List.of("sh", "-c", "exit 4"), null, "%s",
+                dir.resolve("studio-run.log"), Map.of())));
+        send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+        answer(1);
+        send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"quit_studio\"}}");
+        answer(2);
+        // quit_studio answers before Studio has closed: its channel stays a while.
+        Thread.ofVirtual().start(() -> {
+            try {
+                Thread.sleep(800);
+            } catch (InterruptedException stopped) {
+                return;
+            }
+            studio.clients = 0;
+        });
+        send("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"start_studio\"}}");
+        assertTrue(answer(3).at("/result/content/0/text").asText().startsWith("Studio stopped as it started (exit 4)"),
+                "started once the closing Studio left, not answered 'runs already'");
+    }
+
+    @Test
     void theBridgesEndDeletesItsSession() throws Exception {
         int port = freePort();
         studio = new FakeStudio(port, "a");
@@ -256,11 +280,15 @@ class McpBridgeTest {
         private final String session;
         /** The sessions a client deleted. */
         final BlockingQueue<String> deleted = new LinkedBlockingQueue<>();
+        /** The clients the core's {@code /core} answer counts: Studio's channel. */
+        volatile int clients = 1;
 
         FakeStudio(int port, String session) throws IOException {
             this.session = session;
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
             server.createContext("/mcp", this::handle);
+            server.createContext(McpBridge.INFO, exchange -> reply(exchange, 200, "application/json",
+                    "{\"clients\":" + clients + ",\"ending\":false}"));
             server.createContext(McpBridge.HELLO, exchange -> {
                 String nonce = exchange.getRequestURI().getQuery().substring("nonce=".length());
                 reply(exchange, 200, "text/plain", McpBridge.proof("t", port, nonce));

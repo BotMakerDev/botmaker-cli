@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `start_studio` just after `quit_studio` (2026-11-28, `McpBridge`): Studio's quit answers before Studio has closed,
+  so the core still counted its channel and the start answered "Studio runs already" with none left a moment later.
+  After a `quit_studio` the bridge passed on, a start waits up to a minute for that Studio to leave, then starts one.
 - A thin `mcp-bridge` (2026-11-28, `McpBridge`, `CoreProcess`, the user's call): one MCP session with the core,
   deleted when it is dropped and when the bridge ends, so the core no longer keeps one per restart and pushes to the
   dead; a call the stopped core never received goes to the core found or started next instead of answering that none
