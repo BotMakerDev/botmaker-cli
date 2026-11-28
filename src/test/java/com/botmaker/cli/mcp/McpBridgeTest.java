@@ -79,10 +79,9 @@ class McpBridgeTest {
 
         studio.stop();
         send("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\"}");
-        JsonNode cached = answer(4);
-        assertEquals("open", cached.at("/result/tools/0/name").asText(), "Studio down: its last list");
-        assertEquals(McpBridge.START, cached.at("/result/tools/1/name").asText());
-        assertEquals(2, cached.at("/result/tools").size(), "start_studio once, not once more per listing");
+        JsonNode down4 = answer(4);
+        assertEquals(McpBridge.START, down4.at("/result/tools/0/name").asText(), "no core: start_studio alone");
+        assertEquals(1, down4.at("/result/tools").size(), "no list kept from the core that stopped");
 
         studio = new FakeStudio(port, "b");
         send("{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"open\"}}");
@@ -94,6 +93,38 @@ class McpBridgeTest {
         send("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"start_studio\","
                 + "\"arguments\":{\"home\":\"/tmp/sandbox\"}}}");
         assertTrue(answer(7).at("/result/isError").asBoolean());
+    }
+
+    @Test
+    void aCallTheStoppedCoreNeverGotGoesToTheCoreStartedNext() throws Exception {
+        int port = freePort();
+        studio = new FakeStudio(port, "a");
+        start(port, Optional.empty(), () -> {
+            try {
+                studio = new FakeStudio(port, "b");
+                return Optional.empty();
+            } catch (IOException e) {
+                return Optional.of(e.getMessage());
+            }
+        }, Duration.ofHours(1));
+        send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+        answer(1);
+        // No notifications/initialized: the watcher stays still, so the session with a stays the bridge's.
+        studio.stop();
+        send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"open\"}}");
+        assertEquals("opened by b", answer(2).at("/result/content/0/text").asText(),
+                "the first call after the core stopped, made on the next one");
+    }
+
+    @Test
+    void theBridgesEndDeletesItsSession() throws Exception {
+        int port = freePort();
+        studio = new FakeStudio(port, "a");
+        start(port);
+        send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+        answer(1);
+        toBridge.close();
+        assertEquals("a", studio.deleted.poll(10, TimeUnit.SECONDS), "the core is told the session ended");
     }
 
     @Test
@@ -155,7 +186,18 @@ class McpBridgeTest {
         start(port, Optional.empty());
     }
 
+    private static int freePort() throws IOException {
+        try (ServerSocket free = new ServerSocket(0)) {
+            return free.getLocalPort();
+        }
+    }
+
     private void start(int port, Optional<McpBridge.Launch> launch) throws IOException {
+        start(port, launch, McpBridge.CoreStart.NONE, Duration.ofMillis(50));
+    }
+
+    private void start(int port, Optional<McpBridge.Launch> launch, McpBridge.CoreStart coreStart, Duration poll)
+            throws IOException {
         PipedInputStream in = new PipedInputStream(1 << 16);
         toBridge = new PipedOutputStream(in);
         OutputStream out = new OutputStream() {
@@ -178,7 +220,7 @@ class McpBridgeTest {
         McpBridge.Upstream at = new McpBridge.Upstream(URI.create("http://127.0.0.1:" + port + "/mcp"), "t");
         bridge = Thread.ofVirtual().start(() -> {
             try {
-                new McpBridge(() -> Optional.of(at), launch, in, out, Duration.ofMillis(50)).run();
+                new McpBridge(() -> Optional.of(at), launch, coreStart, in, out, poll).run();
             } catch (IOException ended) {
                 // stdin closed by the test
             }
@@ -212,6 +254,8 @@ class McpBridgeTest {
     private static final class FakeStudio {
         private final HttpServer server;
         private final String session;
+        /** The sessions a client deleted. */
+        final BlockingQueue<String> deleted = new LinkedBlockingQueue<>();
 
         FakeStudio(int port, String session) throws IOException {
             this.session = session;
@@ -235,6 +279,11 @@ class McpBridgeTest {
             }
             if (exchange.getRequestMethod().equals("GET")) {
                 reply(exchange, 405, null, "");
+                return;
+            }
+            if (exchange.getRequestMethod().equals("DELETE")) {
+                deleted.add(String.valueOf(exchange.getRequestHeaders().getFirst("Mcp-Session-Id")));
+                reply(exchange, 200, null, "");
                 return;
             }
             JsonNode request = JSON.readTree(exchange.getRequestBody());

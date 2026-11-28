@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,7 +49,19 @@ class CoreProcessTest {
     @Test
     void aCheckoutWhoseStudioIsNotBuiltSaysToBuildIt(@TempDir Path dir) throws IOException {
         Path checkout = Files.createDirectory(dir.resolve("botmaker"));
-        Optional<String> why = new CoreProcess(dir.resolve("cache"), () -> false, Optional.of(checkout)).start();
+        Optional<String> why = new CoreProcess(dir.resolve("cache"), () -> false, () -> false, Optional.of(checkout))
+                .start();
         assertTrue(why.orElseThrow().contains("mvn -pl botmaker-studio -am install"), why.orElseThrow());
+    }
+
+    @Test
+    void aCoreEndingIsWaitedOutBeforeTheOneThatAnswersIsTaken(@TempDir Path dir) {
+        long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(400);
+        // The ending core answers its hello to the end, as CoreServer does while its exit hook runs.
+        long before = System.nanoTime();
+        Optional<String> why = new CoreProcess(dir, () -> true, () -> System.nanoTime() < until, Optional.empty())
+                .start();
+        assertTrue(why.isEmpty(), why.toString());
+        assertTrue(System.nanoTime() - before >= TimeUnit.MILLISECONDS.toNanos(400), "no start meanwhile");
     }
 }

@@ -55,6 +55,7 @@ public final class CoreProcess implements McpBridge.CoreStart {
 
     private final Path dir;
     private final BooleanSupplier answers;
+    private final BooleanSupplier ending;
     private final Optional<Path> checkout;
     /** Why the last derive failed, and the built Studio's time it failed for; start() runs under the start lock. */
     private String deriveFailed;
@@ -62,13 +63,17 @@ public final class CoreProcess implements McpBridge.CoreStart {
 
     /** A core for {@code dir}, the core's folder; {@code answers} says whether one answers already. */
     public CoreProcess(Path dir, BooleanSupplier answers) {
-        this(dir, answers, Optional.empty());
+        this(dir, answers, () -> false, Optional.empty());
     }
 
-    /** As {@link #CoreProcess(Path, BooleanSupplier)}, its command made from {@code checkout} when none is saved. */
-    public CoreProcess(Path dir, BooleanSupplier answers, Optional<Path> checkout) {
+    /**
+     * As {@link #CoreProcess(Path, BooleanSupplier)}, its command made from {@code checkout} when none is saved, and a
+     * core that {@code ending} says is ending waited out first.
+     */
+    public CoreProcess(Path dir, BooleanSupplier answers, BooleanSupplier ending, Optional<Path> checkout) {
         this.dir = dir;
         this.answers = answers;
+        this.ending = ending;
         this.checkout = checkout;
     }
 
@@ -81,6 +86,15 @@ public final class CoreProcess implements McpBridge.CoreStart {
             try (FileChannel file = FileChannel.open(dir.resolve(START_LOCK), StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE);
                  FileLock ignored = file.lock()) {
+                // An ending core still answers, but leaves the port soon: one started beside it ends at once
+                // ("Port … is held by …"), as CoreLauncher.running waits it out too.
+                long gone = System.nanoTime() + WAIT.toNanos();
+                boolean still;
+                while ((still = ending.getAsBoolean()) && System.nanoTime() < gone) Thread.sleep(PAUSE);
+                if (still) {
+                    return Optional.of("BotMaker's core is still ending after " + WAIT.toSeconds() + " s; its log is "
+                            + dir.resolve("core.log") + ". Call again once it is gone.");
+                }
                 if (answers.getAsBoolean()) return Optional.empty();
                 Optional<List<String>> command = command(dir);
                 if (command.isEmpty() && checkout.isPresent()) {

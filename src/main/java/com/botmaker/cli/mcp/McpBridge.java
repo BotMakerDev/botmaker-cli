@@ -39,24 +39,22 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
- * Studio's MCP tools over stdio, for a client that would otherwise lose them each time Studio stops: Studio serves
- * them on a loopback HTTP endpoint that lives and dies with it, and a client marks such a server failed until the
- * user reconnects it by hand. This process is the client's server instead, for the client's whole session, and
- * forwards to Studio while it runs (the user's call, 2026-10-15).
+ * BotMaker's core over stdio, for a client that would otherwise lose its tools each time the core restarts: the core
+ * serves them on a loopback HTTP endpoint, and a client marks such a server failed until the user reconnects it by
+ * hand. This process is the client's server instead, for the client's whole session, and a thin one (2026-11-28, the
+ * user's call): it forwards each message to the core over one MCP session, and adds only {@code start_studio}.
  *
  * <ul>
- *   <li>Studio down: {@code initialize} is answered here, a tool call answers that Studio is not running, and
- *       {@code tools/list} the tools Studio served last.</li>
- *   <li>Studio up again, or restarted: a new session is opened with it and the client is told
- *       {@code notifications/tools/list_changed}, so it lists the tools again without a reconnect.</li>
+ *   <li>No core answers: a client's request starts one ({@link CoreStart}, a core that is ending waited out first);
+ *       a start that fails is the one answer, and {@code tools/list} lists {@code start_studio} alone.</li>
+ *   <li>The core restarted: a new session is opened with it, a call the old one never received is sent again once,
+ *       and the client is told {@code notifications/tools/list_changed}, so it lists the tools again.</li>
+ *   <li>A session left behind, the bridge's end among them, is deleted, so the core pushes nothing to the dead.</li>
  * </ul>
  *
- * The endpoint and its token are read from Studio's own {@code mcp.json} at each connect, so neither sits in the
- * client's config. One client, one Studio; requests from Studio to the client (sampling, roots) are not relayed.
- *
- * <p>Since plan phase 11 the endpoint is BotMaker's core, which serves the bot's files and runs with no Studio: a
- * client's request that finds no core starts one ({@link CoreStart}), and Studio's own tools join and leave as Studio
- * attaches to it, told as {@code notifications/tools/list_changed}.
+ * The endpoint and its token are read from the core's {@code mcp.json} at each connect, so neither sits in the
+ * client's config, and the token goes only to a core that proved it holds it. Studio's own tools join and leave as
+ * Studio attaches to the core. Requests from the core to the client (sampling, roots) are not relayed.
  */
 public final class McpBridge {
 
@@ -106,11 +104,11 @@ public final class McpBridge {
     /** How long start_studio watches a Studio that starts on its bot list, serving nothing, before it answers. */
     private static final Duration SHOWING = Duration.ofSeconds(20);
 
-    /** What the client was told while Studio is down. */
     /** The {@code _meta} key of a tool call's answer that no core gave: none answered, and none was started. */
     static final String UNREACHED = "botmaker/unreached";
-    static final String DOWN = "BotMaker's core is not running and could not be started here. start_studio starts "
-            + "Studio, and its core; the tools come back by themselves.";
+    /** A call's answer when no core answers and this bridge was given no way to start one. */
+    static final String DOWN = "BotMaker's core is not running, and this bridge has no way to start one. start_studio "
+            + "starts Studio, and its core; the tools come back by themselves.";
     /** How long after a failed start of the core the bridge says why, instead of trying again. */
     private static final Duration START_AGAIN = Duration.ofSeconds(10);
     /** {@code CoreServer.INFO}: what a core is, its clients counted. */
@@ -153,15 +151,21 @@ public final class McpBridge {
     /** The client said it is initialized: it may be told the tools changed. */
     private volatile boolean initialized;
     private volatile Connection connection;
-    private volatile ArrayNode tools;
 
-    /** The open session with Studio. */
+    /** The open session with the core. */
     private record Connection(Upstream upstream, String session, String protocol, JsonNode init) {}
 
-    /** Studio answered that it knows no such session: it restarted. */
+    /** The core answered that it knows no such session: it restarted, or ended the session. */
     private static final class SessionLost extends IOException {
         SessionLost() {
             super("session lost");
+        }
+    }
+
+    /** Nothing was sent: no core proved itself where the session was, so a request may go again to the next one. */
+    private static final class NotSent extends IOException {
+        NotSent(IOException why) {
+            super(why.getMessage(), why);
         }
     }
 
@@ -189,7 +193,6 @@ public final class McpBridge {
         this.in = in;
         this.out = out;
         this.poll = poll;
-        this.tools = json.createArrayNode();
     }
 
     /**
@@ -215,14 +218,16 @@ public final class McpBridge {
     private static CoreStart coreProcess(Path dir, Optional<Launch> launch) {
         Supplier<Optional<Upstream>> there = fromStudioConfig(dir);
         // A Launch with a dir is a checkout's dev Studio (--umbrella); a packaged one's has none.
-        return new CoreProcess(dir, () -> answers(there), launch.map(Launch::dir));
+        return new CoreProcess(dir, () -> answers(there), () -> ending(there), launch.map(Launch::dir));
     }
 
     /** From now on the core in {@code dir}: the one a Studio started with a sandbox home uses. */
     private synchronized void follow(Path dir) {
         upstream = fromStudioConfig(dir);
         coreStart = coreProcess(dir, launch);
+        Connection was = connection;
         connection = null;
+        if (was != null) Thread.ofVirtual().start(() -> delete(was));
         synchronized (starting) {
             startFailed = null;
         }
@@ -247,6 +252,10 @@ public final class McpBridge {
             }
         } finally {
             watcher.interrupt();
+            // The client's session ends with it: the core would keep this one, and push to it, until it is swept.
+            Connection last = connection;
+            connection = null;
+            if (last != null) delete(last);
         }
     }
 
@@ -335,10 +344,9 @@ public final class McpBridge {
             try {
                 JsonNode answer = send(now, message, null);
                 if (answer == null) return;
-                // The first page only: a later one would stand in for the whole list.
+                // The first page only: start_studio once in the whole list.
                 if (message.path("method").asText().equals("tools/list") && !message.path("params").has("cursor")
                         && answer.path("result").path("tools") instanceof ArrayNode listed) {
-                    tools = listed.deepCopy();
                     listed.add(startTool());
                 }
                 write(answer);
@@ -346,6 +354,9 @@ public final class McpBridge {
             } catch (SessionLost lost) {
                 dropped(now);
                 if (connect() != null) toolsChanged();
+            } catch (NotSent gone) {
+                // The core it went to is gone, and never had it: the next one, found or started, gets it.
+                dropped(now);
             } catch (IOException unreachable) {
                 dropped(now);
                 down(message);
@@ -362,7 +373,8 @@ public final class McpBridge {
             why = startFailed != null ? startFailed : DOWN;
         }
         switch (message.path("method").asText()) {
-            case "tools/list" -> reply(message, json.createObjectNode().set("tools", tools.deepCopy().add(startTool())));
+            case "tools/list" -> reply(message, json.createObjectNode().set("tools", json.createArrayNode()
+                    .add(startTool())));
             case "tools/call" -> {
                 ObjectNode answer = toolText(why, true);
                 // Told apart from a tool's own refusal by an in-process client (CoreTools.Answer.unreached).
@@ -404,6 +416,27 @@ public final class McpBridge {
     }
 
     /**
+     * Whether the core where {@code upstream} says is ending ({@code CoreServer.Info.ending}): it still answers, but
+     * takes no new session and leaves the port soon; asked only of a core that proved it holds the token.
+     */
+    static boolean ending(Supplier<Optional<Upstream>> upstream) {
+        Optional<Upstream> where = upstream.get();
+        if (where.isEmpty()) return false;
+        try {
+            provenStudio(PROBE, where.get());
+            HttpRequest request = HttpRequest.newBuilder(where.get().url().resolve(INFO)).timeout(QUICK)
+                    .header("Authorization", "Bearer " + where.get().token()).GET().build();
+            HttpResponse<String> answer = PROBE.send(request, HttpResponse.BodyHandlers.ofString());
+            return answer.statusCode() == 200 && new ObjectMapper().readTree(answer.body()).path("ending").asBoolean();
+        } catch (IOException gone) {
+            return false;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
      * Refuses unless what answers where {@code to} says proves it holds the token, before anything is sent with it:
      * {@code botmaker core}'s feed and dashboard link ask it first.
      *
@@ -437,8 +470,8 @@ public final class McpBridge {
         result.put("protocolVersion", clientInit.path("protocolVersion").asText(FALLBACK_PROTOCOL));
         result.putObject("capabilities").putObject("tools").put("listChanged", true);
         result.putObject("serverInfo").put("name", AiTool.SERVER).put("version", "bridge");
-        result.put("instructions", "BotMaker's core is not running, and no Studio has told this computer how to start "
-                + "one. start_studio starts Studio; its tools appear here once it runs.");
+        result.put("instructions", "BotMaker's core is not running, and could not be started now. start_studio "
+                + "starts Studio and its core; the tools appear here once it runs.");
         return result;
     }
 
@@ -662,7 +695,11 @@ public final class McpBridge {
 
     private HttpRequest post(Upstream to, String session, String protocol, JsonNode body, Duration timeout)
             throws IOException {
-        provenStudio(http, to);
+        try {
+            provenStudio(http, to);
+        } catch (IOException unproven) {
+            throw new NotSent(unproven);
+        }
         HttpRequest.Builder request = HttpRequest.newBuilder(to.url())
                 .header("Authorization", "Bearer " + to.token())
                 .header("Content-Type", "application/json")
@@ -774,8 +811,30 @@ public final class McpBridge {
         }
     }
 
+    /** {@code was} is no longer the session: deleted off this thread, as a core that restarted answers 404 at once. */
     private synchronized void dropped(Connection was) {
-        if (connection == was) connection = null;
+        if (connection != was) return;
+        connection = null;
+        Thread.ofVirtual().start(() -> delete(was));
+    }
+
+    /**
+     * Ends {@code was} in the core that holds it ({@code DELETE}, the streamable transport's own end of a session):
+     * proven first, and nothing said when that core is gone already.
+     */
+    private void delete(Connection was) {
+        if (was.session() == null) return;
+        try {
+            provenStudio(http, was.upstream());
+            HttpRequest request = HttpRequest.newBuilder(was.upstream().url()).timeout(QUICK)
+                    .header("Authorization", "Bearer " + was.upstream().token()).header(SESSION, was.session())
+                    .header("MCP-Protocol-Version", was.protocol()).DELETE().build();
+            http.send(request, HttpResponse.BodyHandlers.discarding());
+        } catch (IOException gone) {
+            // No core there now, or another: its sessions are not this one.
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void toolsChanged() {

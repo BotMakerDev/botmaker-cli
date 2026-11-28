@@ -15,6 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A thin `mcp-bridge` (2026-11-28, `McpBridge`, `CoreProcess`, the user's call): one MCP session with the core,
+  deleted when it is dropped and when the bridge ends, so the core no longer keeps one per restart and pushes to the
+  dead; a call the stopped core never received goes to the core found or started next instead of answering that none
+  runs; with no core, `tools/list` lists `start_studio` alone, never the last core's tools; and a core that is ending
+  is waited out before another is started, which would end at once beside it.
 - `plugin validate` no longer checks a set of records (`openSet(id).ofRecords()`, 2026-11-27) as constants of
   `java.lang.Record`: the host declares its records from their components and writes no value of it.
 
