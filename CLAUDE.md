@@ -36,7 +36,11 @@ became BotMaker's release engine; `botmaker release` now only says so (`MovedCom
   dependency since 2026-11-09 (the user's call): `BotFiles.mainClass` reads a `.bmk`'s entry by its `BotEntry`, and the
   catalog's rebuild must read it alike. JDT comes through `botmaker-java` at the one version its pom names.
 - **`com.botmaker.cli.mcp` reaches the core only over MCP** (2026-11-05): the cli links neither the core nor Studio.
-  `McpBridge` finds or starts the core (`CoreProcess`, the saved `core-command.json`); `bot run` is a client of it
+  `McpBridge` finds or starts the core (`CoreProcess`, the saved `core-command.json`) and is thin (2026-11-28, the
+  user's call): one upstream session reused across calls, a new one only after the core restarts, then
+  `tools/list_changed` to the client; a call the stopped core never received (`NotSent`) is sent once to the next; it
+  adds only `start_studio`, which after a `quit_studio` waits up to a minute for that Studio to leave; it caches no
+  tool list and relays the core's notifications as they come. `bot run` is a client of it
   through `CoreTools.Bridged`, and follows a run by `read_trace`'s cursor, never by matching its text. `bot run
   --runs` (`SeveralStart`) reads only the first words of `run_bot {runs}`, `K of N can run` / `K of N started`, which
   the core's `CLAUDE.md` names as read here. `botmaker tool` (`ToolRun`) reads the core's `operations` JSON
