@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- The params types come from `botmaker-bot-api` (2026-11-29, spec `2026-11-29-bot-contract-design.md`); CI installs
+  bot-api before the contract.
+
 ### Added
 
 - `botmaker core pilot [status|start|stop|reset]` (2026-11-27): the core's Remote Pilot from the shell, over
