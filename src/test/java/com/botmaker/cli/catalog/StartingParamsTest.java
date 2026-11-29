@@ -18,7 +18,7 @@ class StartingParamsTest {
     private static final String GROUP = """
             package com.example.params.bot;
 
-            import com.botmaker.plugin.api.params.Param;
+            import com.botmaker.bot.params.Param;
 
             @Param
             public class Progress {
