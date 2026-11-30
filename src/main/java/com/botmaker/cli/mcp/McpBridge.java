@@ -34,6 +34,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -108,6 +109,16 @@ public final class McpBridge {
     /** How long start_studio watches a Studio that starts on its bot list, serving nothing, before it answers. */
     private static final Duration SHOWING = Duration.ofSeconds(20);
 
+    /** The core's tool that opens a bot, and makes it the one the session's calls naming none mean. */
+    private static final String OPEN = "open_project";
+    /** The core's tool that closes one. */
+    private static final String CLOSE = "close_project";
+    /** Studio's tool that shows a bot in its window, and makes the session follow that window. */
+    private static final String SHOW = "show_project";
+    /** The tools that act on no current bot, or choose one: made even while it could not be opened again. */
+    private static final Set<String> NEEDS_NO_BOT = Set.of(OPEN, SHOW, "list_projects", "list_bots",
+            "create_project", "core_status", "quit_core", "device", "ui", QUIT);
+
     /** The {@code _meta} key of a tool call's answer that no core gave: none answered, and none was started. */
     static final String UNREACHED = "botmaker/unreached";
     /** A call's answer when no core answers and this bridge was given no way to start one. */
@@ -131,6 +142,8 @@ public final class McpBridge {
      * the core it talks to into the sandbox home it is given, and back here when it is given none.
      */
     private final Path ownCore;
+    /** The core folder it talks to now: {@link #ownCore} until {@link #follow} moves it. */
+    private Path followed;
     /** Why the last start of the core failed, and when; null after none failed. Under {@link #starting}. */
     private String startFailed;
     private long startFailedAt;
@@ -157,6 +170,18 @@ public final class McpBridge {
     /** The client said it is initialized: it may be told the tools changed. */
     private volatile boolean initialized;
     private volatile Connection connection;
+    /**
+     * The bots this session opened and did not close, as it named them, in the order it last opened them: a new core
+     * session opens them again. Guarded by itself.
+     */
+    private final List<String> bots = new ArrayList<>();
+    /**
+     * The one of {@link #bots} the session's calls naming none mean, the last of them; null once it closed it, when
+     * those calls follow Studio. Guarded by {@link #bots}.
+     */
+    private String current;
+    /** Why a new core session's calls naming no bot would not mean what they did; null while they would. */
+    private volatile String lost;
 
     /** The open session with the core. */
     private record Connection(Upstream upstream, String session, String protocol, JsonNode init) {}
@@ -196,6 +221,7 @@ public final class McpBridge {
         this.launch = launch;
         this.coreStart = coreStart;
         this.ownCore = ownCore;
+        this.followed = ownCore;
         this.in = in;
         this.out = out;
         this.poll = poll;
@@ -228,12 +254,20 @@ public final class McpBridge {
     }
 
     /** From now on the core in {@code dir}: the one a Studio started with a sandbox home uses. */
-    private synchronized void follow(Path dir) {
-        upstream = fromStudioConfig(dir);
-        coreStart = coreProcess(dir, launch);
-        Connection was = connection;
-        connection = null;
-        if (was != null) Thread.ofVirtual().start(() -> delete(was));
+    void follow(Path dir) {
+        synchronized (this) {
+            // Another core serves other folders: the bots open on the one left stay there.
+            if (!dir.equals(followed)) {
+                forgetBots();
+                followed = dir;
+            }
+            upstream = fromStudioConfig(dir);
+            coreStart = coreProcess(dir, launch);
+            Connection was = connection;
+            connection = null;
+            if (was != null) Thread.ofVirtual().start(() -> delete(was));
+        }
+        // Outside the monitor: connectOrStart holds starting while it connects.
         synchronized (starting) {
             startFailed = null;
         }
@@ -350,9 +384,16 @@ public final class McpBridge {
                 down(message);
                 return;
             }
+            // After the connect, which is what finds the bot lost.
+            String refused = lost;
+            if (refused != null && meansTheCurrentBot(message)) {
+                reply(message, toolText(refused, true));
+                return;
+            }
             try {
                 JsonNode answer = send(now, message, null);
                 if (answer == null) return;
+                noted(message, answer);
                 // The first page only: start_studio once in the whole list.
                 if (message.path("method").asText().equals("tools/list") && !message.path("params").has("cursor")
                         && answer.path("result").path("tools") instanceof ArrayNode listed) {
@@ -373,6 +414,111 @@ public final class McpBridge {
             }
         }
         down(message);
+    }
+
+    /** Whether {@code message} calls a tool on the bot the session works on, naming none. */
+    private static boolean meansTheCurrentBot(JsonNode message) {
+        JsonNode params = message.path("params");
+        return message.path("method").asText().equals("tools/call")
+                && !NEEDS_NO_BOT.contains(params.path("name").asText())
+                && params.path("arguments").path("project").asText("").isBlank();
+    }
+
+    /** Keeps {@link #bots} to what the session's calls, answered without a refusal, opened and closed. */
+    private void noted(JsonNode request, JsonNode answer) {
+        if (!request.path("method").asText().equals("tools/call") || !succeeded(answer)) return;
+        JsonNode arguments = request.path("params").path("arguments");
+        switch (request.path("params").path("name").asText()) {
+            case OPEN -> {
+                String path = arguments.path("path").asText("");
+                if (path.isBlank()) return;
+                synchronized (bots) {
+                    bots.remove(path);
+                    bots.add(path);
+                    current = path;
+                }
+                lost = null;
+            }
+            case CLOSE -> {
+                String named = arguments.path("project").asText("");
+                synchronized (bots) {
+                    // Unnamed, it closed the bot the session works on.
+                    bots.removeIf(each -> named.isBlank() ? each.equals(current) : sameBot(each, named));
+                    if (current != null && !bots.contains(current)) current = null;
+                }
+            }
+            // The session follows Studio's window from here, not a bot of its own.
+            case SHOW -> forgetBots();
+            default -> {
+            }
+        }
+    }
+
+    private void forgetBots() {
+        synchronized (bots) {
+            bots.clear();
+            current = null;
+        }
+        lost = null;
+    }
+
+    private static boolean succeeded(JsonNode answer) {
+        return answer != null && answer.has("result") && !answer.path("result").path("isError").asBoolean();
+    }
+
+    /** Whether {@code named}, a bot's folder or its folder's name, is the bot opened as {@code opened}. */
+    private static boolean sameBot(String opened, String named) {
+        Path first = Path.of(opened).normalize();
+        Path second = Path.of(named).normalize();
+        if (first.equals(second)) return true;
+        return !(first.isAbsolute() && second.isAbsolute()) && first.getFileName() != null
+                && first.getFileName().equals(second.getFileName());
+    }
+
+    /**
+     * Opens in {@code now}, a new session no request uses yet, the bots this session had open, the current one
+     * last, so a restarted core's calls still mean it. One that does not open is forgotten. When it is the current
+     * one, or the session had closed that, the calls naming no bot are refused, saying why ({@link #lost}): the new
+     * session would take them to another. Whether there was any to open. Throws when the core is gone or ended the
+     * session, which says nothing about the bot.
+     */
+    private boolean reopen(Connection now) throws IOException {
+        List<String> again;
+        String mine;
+        synchronized (bots) {
+            again = List.copyOf(bots);
+            mine = current;
+        }
+        for (String bot : again) {
+            ObjectNode call = json.createObjectNode().put("jsonrpc", "2.0")
+                    .put("id", "bridge-" + ids.incrementAndGet()).put("method", "tools/call");
+            call.putObject("params").put("name", OPEN).putObject("arguments").put("path", bot);
+            String why;
+            try {
+                JsonNode answer = send(now, call, null);
+                if (succeeded(answer)) continue;
+                why = answer == null ? "" : answer.path("result").path("content").path(0).path("text")
+                        .asText(answer.path("error").path("message").asText(""));
+            } catch (SessionLost | NotSent gone) {
+                throw gone;
+            } catch (IOException broke) {
+                // Dropped as a refused one is: an open that breaks the call would break every connect after it.
+                why = broke.getMessage();
+            }
+            synchronized (bots) {
+                bots.remove(bot);
+                if (bot.equals(current)) current = null;
+            }
+            if (bot.equals(mine)) {
+                lost = bot + " could not be opened again after BotMaker's core restarted (" + why + "). open_project "
+                        + "opens it, or another; until then name the bot of each call by project.";
+            }
+        }
+        if (mine == null && lost == null && !again.isEmpty()) {
+            lost = "BotMaker's core restarted after this session closed the bot it worked on. open_project opens one, "
+                    + "show_project follows Studio; until then name the bot of each call by project.";
+        }
+        return !again.isEmpty();
     }
 
     /** What a request gets while no core answers: why the bridge could not start one, when it tried. */
@@ -629,8 +775,18 @@ public final class McpBridge {
                     .put("method", "notifications/initialized");
             http.send(post(now.upstream(), now.session(), now.protocol(), initialized, QUICK),
                     HttpResponse.BodyHandlers.discarding());
+            boolean reopened;
+            try {
+                reopened = reopen(now);
+            } catch (IOException gone) {
+                // Nothing will use this session: ended, so it holds none of the bots it did open.
+                Thread.ofVirtual().start(() -> delete(now));
+                return null;
+            }
             connection = now;
             Thread.ofVirtual().name("mcp-bridge-listen").start(() -> listen(now));
+            // The bots open again bring their plugins' tools.
+            if (reopened) toolsChanged();
             return now;
         } catch (IOException unreachable) {
             return null;

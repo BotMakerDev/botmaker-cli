@@ -40,7 +40,12 @@ became BotMaker's release engine; `botmaker release` now only says so (`MovedCom
   user's call): one upstream session reused across calls, a new one only after the core restarts, then
   `tools/list_changed` to the client; a call the stopped core never received (`NotSent`) is sent once to the next; it
   adds only `start_studio`, which after a `quit_studio` waits up to a minute for that Studio to leave; it caches no
-  tool list and relays the core's notifications as they come. `bot run` is a client of it
+  tool list and relays the core's notifications as they come. It keeps the paths of the session's `open_project`
+  calls that succeeded, less what `close_project` closed (the current one, unnamed; `show_project` forgets them all), and opens
+  them on every new core session before any call uses it (2026-11-30), the session's current one last. When that one
+  does not open, or the session had closed it, a call naming no `project` is refused until `open_project` or
+  `show_project`, tools of no bot (`NEEDS_NO_BOT`) aside; an open that gets no answer is dropped as a refused one is;
+  another core folder (`follow`, a sandbox) gets none of them. `bot run` is a client of it
   through `CoreTools.Bridged`, and follows a run by `read_trace`'s cursor, never by matching its text. A command
   closes its `CoreTools`, which ends its MCP session, so it holds no bot once it ends, and every call after an open
   names its bot as `project` (2026-11-30, plan `2026-11-30-core-coexistence.md`: the core serves several bots and

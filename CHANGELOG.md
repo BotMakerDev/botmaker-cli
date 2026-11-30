@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   bot no longer receives their run, their stop or their tool call.
 - A command ends its session with the core as it ends, so it no longer holds its bot from the next `core close` or
   `core quit`.
+- `mcp-bridge` opens the session's bots again after the core restarted, the one it works on last (phase 2). When that
+  one does not open, or the session had closed it, the calls naming no `project` are refused until `open_project` or
+  `show_project`, so none of them reaches another bot.
+- `mcp-bridge` no longer deadlocks when `start_studio` moves it while a call waits for a core.
 
 ## [0.15.0] — 2026-11-30
 

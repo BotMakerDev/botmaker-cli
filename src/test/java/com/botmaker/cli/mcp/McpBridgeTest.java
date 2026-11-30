@@ -25,11 +25,15 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -42,6 +46,7 @@ class McpBridgeTest {
     private PipedOutputStream toBridge;
     private FakeStudio studio;
     private Thread bridge;
+    private McpBridge mcp;
 
     @AfterEach
     void stop() throws IOException {
@@ -206,6 +211,149 @@ class McpBridgeTest {
         assertTrue(answer(1).at("/result/content/0/text").asText().contains("--umbrella"));
     }
 
+    @Test
+    void aNewCoreGetsTheSessionsBotsAgain() throws Exception {
+        int port = initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+        call(3, "open_project", "{\"path\":\"/bots/b\"}");
+
+        restart(port);
+        call(4, "run_state", "{}");
+
+        assertEquals(List.of("open_project /bots/a", "open_project /bots/b", "run_state "), studio.calls);
+    }
+
+    @Test
+    void aClosedOrFailedOpenIsNotOpenedAgain() throws Exception {
+        int port = initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+        call(3, "open_project", "{\"path\":\"/bots/b\"}");
+        studio.failing.add("/bots/gone");
+        call(4, "open_project", "{\"path\":\"/bots/gone\"}");
+        call(5, "close_project", "{\"project\":\"a\"}");
+
+        restart(port);
+        call(6, "run_state", "{}");
+
+        assertEquals(List.of("open_project /bots/b", "run_state "), studio.calls);
+    }
+
+    /** An unnamed close, or following Studio again, leaves nothing for a new core to open. */
+    @Test
+    void anUnnamedCloseOrShowProjectForgetsTheBots() throws Exception {
+        int port = initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+        call(3, "close_project", "{}");
+        restart(port);
+        call(4, "run_state", "{}");
+        assertEquals(List.of("run_state "), studio.calls);
+
+        call(5, "open_project", "{\"path\":\"/bots/a\"}");
+        call(6, "show_project", "{\"path\":\"/bots/b\"}");
+        restart(port);
+        call(7, "run_state", "{}");
+        assertEquals(List.of("run_state "), studio.calls);
+    }
+
+    /** The new core would take an unnamed call to another bot: refused until the session says which. */
+    @Test
+    void aBotThatCannotBeOpenedAgainRefusesTheCallsNamingNone() throws Exception {
+        int port = initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+
+        restart(port);
+        studio.failing.add("/bots/a");
+        JsonNode refused = call(3, "run_state", "{}");
+        assertTrue(refused.at("/result/isError").asBoolean(), refused.toString());
+        assertTrue(refused.at("/result/content/0/text").asText().startsWith("/bots/a could not be opened again"),
+                refused.toString());
+        assertTrue(call(4, "close_project", "{}").at("/result/isError").asBoolean(), "an unnamed close too");
+        call(5, "run_state", "{\"project\":\"b\"}");
+        assertFalse(call(8, "device", "{}").at("/result/isError").asBoolean(), "a tool of no bot");
+        assertFalse(call(9, "list_bots", "{}").at("/result/isError").asBoolean(), "a tool of no bot");
+        call(6, "open_project", "{\"path\":\"/bots/b\"}");
+        assertFalse(call(7, "run_state", "{}").at("/result/isError").asBoolean());
+
+        assertEquals(List.of("open_project /bots/a", "run_state ", "device ", "list_bots ", "open_project /bots/b",
+                "run_state "), studio.calls);
+    }
+
+    /** With its current bot closed the session follows Studio: after a restart no bot opened again takes those calls. */
+    @Test
+    void closingTheCurrentBotMakesNoOtherCurrentAfterARestart() throws Exception {
+        int port = initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+        call(3, "open_project", "{\"path\":\"/bots/b\"}");
+        call(4, "close_project", "{}");
+
+        restart(port);
+        JsonNode refused = call(5, "run_state", "{}");
+        assertTrue(refused.at("/result/content/0/text").asText().startsWith("BotMaker's core restarted"),
+                refused.toString());
+        assertFalse(call(6, "run_state", "{\"project\":\"a\"}").at("/result/isError").asBoolean());
+        assertEquals(List.of("open_project /bots/a", "run_state "), studio.calls);
+
+        call(7, "open_project", "{\"path\":\"/bots/b\"}");
+        call(8, "close_project", "{\"project\":\"b\"}");
+        restart(port);
+        assertTrue(call(9, "run_state", "{}").at("/result/isError").asBoolean(), "closed by name too");
+        assertEquals(List.of("open_project /bots/a"), studio.calls);
+    }
+
+    /** An open that gets no answer is dropped like a refused one, never tried before every later call. */
+    @Test
+    void anOpenThatBreaksTheCallIsNotTriedForever() throws Exception {
+        int port = initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+        call(3, "open_project", "{\"path\":\"/bots/b\"}");
+
+        restart(port);
+        studio.broken.add("/bots/b");
+        JsonNode refused = call(4, "run_state", "{}");
+        assertTrue(refused.at("/result/content/0/text").asText().startsWith("/bots/b could not be opened again"),
+                refused.toString());
+        assertFalse(call(5, "run_state", "{\"project\":\"a\"}").at("/result/isError").asBoolean());
+
+        assertEquals(List.of("open_project /bots/a", "open_project /bots/b", "run_state "), studio.calls);
+    }
+
+    /** start_studio's sandbox core never opens the bots of the core left behind. */
+    @Test
+    void anotherCoresFolderGetsNoneOfTheBots(@TempDir Path sandbox) throws Exception {
+        initialized();
+        call(2, "open_project", "{\"path\":\"/bots/a\"}");
+        int port = freePort();
+        Files.writeString(sandbox.resolve("mcp.json"), "{\"token\":\"t\",\"port\":" + port + "}");
+        studio.stop();
+        studio = new FakeStudio(port, "sandbox");
+
+        mcp.follow(sandbox);
+        call(3, "run_state", "{}");
+
+        assertEquals(List.of("run_state "), studio.calls);
+    }
+
+    /** A fake core on a free port, with the client's session initialized and no watcher stirring. */
+    private int initialized() throws Exception {
+        int port = freePort();
+        studio = new FakeStudio(port, "a");
+        start(port);
+        send("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}");
+        answer(1);
+        return port;
+    }
+
+    private void restart(int port) throws IOException {
+        studio.stop();
+        studio = new FakeStudio(port, "s" + System.nanoTime());
+    }
+
+    private JsonNode call(int id, String tool, String arguments) throws Exception {
+        send("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool
+                + "\",\"arguments\":" + arguments + "}}");
+        return answer(id);
+    }
+
     private void start(int port) throws IOException {
         start(port, Optional.empty());
     }
@@ -242,9 +390,10 @@ class McpBridgeTest {
             }
         };
         McpBridge.Upstream at = new McpBridge.Upstream(URI.create("http://127.0.0.1:" + port + "/mcp"), "t");
+        mcp = new McpBridge(() -> Optional.of(at), launch, coreStart, in, out, poll);
         bridge = Thread.ofVirtual().start(() -> {
             try {
-                new McpBridge(() -> Optional.of(at), launch, coreStart, in, out, poll).run();
+                mcp.run();
             } catch (IOException ended) {
                 // stdin closed by the test
             }
@@ -282,6 +431,12 @@ class McpBridgeTest {
         final BlockingQueue<String> deleted = new LinkedBlockingQueue<>();
         /** The clients the core's {@code /core} answer counts: Studio's channel. */
         volatile int clients = 1;
+        /** Each tool call made on it, as its name and the {@code path} argument it had. */
+        final List<String> calls = new CopyOnWriteArrayList<>();
+        /** The paths a call is refused for. */
+        final Set<String> failing = ConcurrentHashMap.newKeySet();
+        /** The paths a call gets no answer for, only an HTTP error. */
+        final Set<String> broken = ConcurrentHashMap.newKeySet();
 
         FakeStudio(int port, String session) throws IOException {
             this.session = session;
@@ -331,9 +486,16 @@ class McpBridgeTest {
                 reply(exchange, 202, null, "");
                 return;
             }
+            String path = request.at("/params/arguments/path").asText();
+            if (method.equals("tools/call")) calls.add(request.at("/params/name").asText() + " " + path);
+            if (broken.contains(path)) {
+                reply(exchange, 500, null, "");
+                return;
+            }
             String result = switch (method) {
                 case "tools/list" -> "{\"tools\":[{\"name\":\"open\",\"inputSchema\":{\"type\":\"object\"}}]}";
-                case "tools/call" -> "{\"content\":[{\"type\":\"text\",\"text\":\"opened by " + session + "\"}]}";
+                case "tools/call" -> "{\"content\":[{\"type\":\"text\",\"text\":\"opened by " + session + "\"}]"
+                        + (failing.contains(path) ? ",\"isError\":true}" : "}");
                 default -> "{}";
             };
             String message = "{\"jsonrpc\":\"2.0\",\"id\":" + request.get("id") + ",\"result\":" + result + "}";
