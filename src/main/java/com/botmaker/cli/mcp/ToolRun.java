@@ -7,8 +7,6 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -69,18 +67,12 @@ public final class ToolRun {
     private final PrintStream out;
     private final PrintStream err;
     private final Runner runner;
-    private final Duration poll;
-    /** How long an open may take before the listing is the opened bot's: Studio opens one in its window. */
-    private final Duration openWait;
 
-    public ToolRun(CoreTools tools, PrintStream out, PrintStream err, Runner runner, Duration poll,
-                   Duration openWait) {
+    public ToolRun(CoreTools tools, PrintStream out, PrintStream err, Runner runner) {
         this.tools = tools;
         this.out = out;
         this.err = err;
         this.runner = runner;
-        this.poll = poll;
-        this.openWait = openWait;
     }
 
     /** Does what {@code ask} asks; the exit code. */
@@ -90,16 +82,13 @@ public final class ToolRun {
         } catch (IOException | IllegalArgumentException e) {
             err.println(e.getMessage());
             return End.USAGE.code();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return BotRun.End.STOPPED.code();
         }
     }
 
-    private int runOnce(Ask ask) throws IOException, InterruptedException {
+    private int runOnce(Ask ask) throws IOException {
         Optional<Path> bot = ask.project().map(ToolRun::absolute);
         if (bot.isEmpty() && isBot(ask.here())) bot = Optional.of(absolute(ask.here()));
-        Operations listed = bot.isPresent() ? opened(bot.get()) : list();
+        Operations listed = bot.isPresent() ? opened(bot.get()) : list(bot);
         if (bot.isEmpty()) {
             listed.project().ifPresent(open -> err.println("BotMaker has " + open + " open: these are its plugins."));
         }
@@ -123,7 +112,7 @@ public final class ToolRun {
                     + ", which the shell does not give: call it from Studio or the assistant.");
         }
         return operation.kind() == Operations.Kind.RUN ? runner.run(bot.orElseThrow(), operation.name())
-                : call(operation);
+                : call(operation, bot);
     }
 
     /** The values {@code operation}'s schema requires: none for one the shell can start. */
@@ -133,8 +122,8 @@ public final class ToolRun {
         return out;
     }
 
-    private int call(Operations.Operation operation) throws IOException {
-        CoreTools.Answer answer = tools.call(operation.call(), Map.of());
+    private int call(Operations.Operation operation, Optional<Path> bot) throws IOException {
+        CoreTools.Answer answer = tools.call(operation.call(), named(bot));
         (answer.error() ? err : out).println(answer.text());
         return answer.error() ? End.FAILED.code() : End.DONE.code();
     }
@@ -164,40 +153,28 @@ public final class ToolRun {
         return End.DONE.code();
     }
 
-    /** The core's listing as it stands. */
-    private Operations list() throws IOException {
-        CoreTools.Answer answer = tools.call(Operations.TOOL, Map.of());
+    /** The core's listing as it stands: {@code bot}'s plugins, or those the core holds with none. */
+    private Operations list(Optional<Path> bot) throws IOException {
+        CoreTools.Answer answer = tools.call(Operations.TOOL, named(bot));
         if (answer.error()) throw new IOException(answer.text());
         return Operations.read(answer.text());
     }
 
-    /** Opens {@code bot} in the core and lists once the core has it open. */
-    private Operations opened(Path bot) throws IOException, InterruptedException {
+    /** Opens {@code bot} in the core and lists its plugins. */
+    private Operations opened(Path bot) throws IOException {
         CoreTools.Answer opened = tools.call("open_project", Map.of("path", bot.toString()));
         if (opened.error()) throw new IOException(opened.text());
-        Instant asked = Instant.now();
-        while (true) {
-            Operations listed = list();
-            if (listed.project().filter(open -> same(open, bot)).isPresent()) return listed;
-            if (Duration.between(asked, Instant.now()).compareTo(openWait) > 0) {
-                throw new IOException(bot + " did not open in BotMaker within " + openWait.toSeconds() + " s.");
-            }
-            Thread.sleep(poll.toMillis());
-        }
+        return list(Optional.of(bot));
+    }
+
+    /** What names {@code bot} to a call, so the core, which serves several bots, answers for this one. */
+    private static Map<String, Object> named(Optional<Path> bot) {
+        return bot.<Map<String, Object>>map(dir -> Map.of("project", dir.toString())).orElse(Map.of());
     }
 
     /** Whether {@code dir} holds a bot: a pom.xml and a src/main/java folder, as the core opens one. */
     static boolean isBot(Path dir) {
         return Files.isRegularFile(dir.resolve("pom.xml")) && Files.isDirectory(dir.resolve("src/main/java"));
-    }
-
-    /** One folder, however each names it: through a link, or in another case on Windows. */
-    private static boolean same(Path open, Path bot) {
-        try {
-            return Files.isSameFile(absolute(open), bot);
-        } catch (IOException | RuntimeException gone) {
-            return absolute(open).equals(bot);
-        }
     }
 
     private static Path absolute(Path dir) {

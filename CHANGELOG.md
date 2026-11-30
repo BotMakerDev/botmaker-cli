@@ -5,6 +5,20 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Added
+
+- `botmaker core close --force` closes a bot an assistant session works on (2026-11-30, plan
+  `2026-11-30-core-coexistence.md` phase 1).
+
+### Fixed
+
+- `bot run`, `bot run --runs` and `tool` name their bot on every call, so Studio or an assistant working on another
+  bot no longer receives their run, their stop or their tool call.
+- A command ends its session with the core as it ends, so it no longer holds its bot from the next `core close` or
+  `core quit`.
+
 ## [0.15.0] — 2026-11-30
 
 ### Changed

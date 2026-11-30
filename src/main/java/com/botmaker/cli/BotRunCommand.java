@@ -75,17 +75,18 @@ final class BotRunCommand implements Callable<Integer> {
             System.err.println("--dry-run, --all-or-none, --pin and --yes go with --runs.");
             return BotRun.End.REFUSED.code();
         }
-        BotRun run = new BotRun(CoreTools.onThisComputer(), System.out, System.err, Duration.ofMillis(500),
-                Duration.ofSeconds(3));
-        Thread stopper = new Thread(run::stop, "bot-run-stop");
-        Runtime.getRuntime().addShutdownHook(stopper);
-        BotRun.End end = run.run(bot, Optional.ofNullable(entry).filter(s -> !s.isBlank()));
-        try {
-            Runtime.getRuntime().removeShutdownHook(stopper);
-        } catch (IllegalStateException shuttingDown) {
-            // Ctrl+C: the hook runs, and ends once the run has.
+        try (CoreTools core = CoreTools.onThisComputer()) {
+            BotRun run = new BotRun(core, System.out, System.err, Duration.ofMillis(500), Duration.ofSeconds(3));
+            Thread stopper = new Thread(run::stop, "bot-run-stop");
+            Runtime.getRuntime().addShutdownHook(stopper);
+            BotRun.End end = run.run(bot, Optional.ofNullable(entry).filter(s -> !s.isBlank()));
+            try {
+                Runtime.getRuntime().removeShutdownHook(stopper);
+            } catch (IllegalStateException shuttingDown) {
+                // Ctrl+C: the hook runs, and ends once the run has.
+            }
+            return end.code();
         }
-        return end.code();
     }
 
     private int several(Path bot, PrintStream out, PrintStream err) {
@@ -94,14 +95,15 @@ final class BotRunCommand implements Callable<Integer> {
             return SeveralStart.End.REFUSED.code();
         }
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        SeveralStart start = new SeveralStart(CoreTools.onThisComputer(), out, err, Duration.ofMillis(500),
-                question -> {
-                    err.print(question);
-                    err.flush();
-                    String answer = in.readLine();
-                    if (answer == null) err.println("(no answer: --yes starts without asking)");
-                    return answer != null && List.of("y", "yes").contains(answer.strip().toLowerCase(Locale.ROOT));
-                });
-        return start.start(bot, new SeveralStart.Ask(runs, dryRun, allOrNone, pins, yes)).code();
+        try (CoreTools core = CoreTools.onThisComputer()) {
+            SeveralStart start = new SeveralStart(core, out, err, question -> {
+                err.print(question);
+                err.flush();
+                String answer = in.readLine();
+                if (answer == null) err.println("(no answer: --yes starts without asking)");
+                return answer != null && List.of("y", "yes").contains(answer.strip().toLowerCase(Locale.ROOT));
+            });
+            return start.start(bot, new SeveralStart.Ask(runs, dryRun, allOrNone, pins, yes)).code();
+        }
     }
 }

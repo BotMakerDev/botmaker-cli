@@ -12,7 +12,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -97,6 +96,19 @@ class ToolRunTest {
     }
 
     @Test
+    void everyCallNamesItsBot(@TempDir Path bot) throws IOException {
+        Files.createDirectories(bot.resolve("src/main/java"));
+        Files.writeString(bot.resolve("pom.xml"), "<project/>");
+        FakeCore core = new FakeCore(LISTING.formatted("\"" + bot.toString().replace("\\", "\\\\") + "\""));
+
+        assertEquals(0, tool(core, ask(bot, "sdk", "describe")));
+
+        Map<String, Object> named = Map.of("project", bot.toString());
+        assertEquals(named, core.argumentsOf("operations"));
+        assertEquals(named, core.argumentsOf("botmaker_sdk_describe"));
+    }
+
+    @Test
     void aRunNeedsABotAndEndsWithItsRunsExitCode(@TempDir Path bot) throws IOException {
         FakeCore none = new FakeCore(LISTING.formatted("null"));
         assertEquals(2, tool(none, ask(Files.createDirectories(bot.resolve("empty")), "sdk", "keep-exploring")));
@@ -118,7 +130,7 @@ class ToolRunTest {
         ToolRun run = new ToolRun(core, stream(out), stream(err), (bot, entry) -> {
             runs.add(bot + " " + entry);
             return 130;
-        }, Duration.ofMillis(1), Duration.ofMillis(50));
+        });
         return run.run(ask);
     }
 

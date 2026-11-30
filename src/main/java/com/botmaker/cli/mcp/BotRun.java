@@ -61,10 +61,6 @@ public final class BotRun {
     /** {@code RunTools.followed}'s first line. */
     private static final Pattern HEAD = Pattern.compile(
             "next=(-?\\d+) starts=(\\d+) ends=(\\d+) busy=(true|false) skipped=(\\d+)");
-    /** {@code HomeTools.openProject}'s answer: Studio opens the project in its window, and its tools follow. */
-    static final String OPENING = "Opening ";
-    /** How long a run is asked for again while Studio still opens the project. */
-    static final Duration OPEN_WAIT = Duration.ofSeconds(30);
     /** How long the run loop waits for the run's end after a stop; the shutdown hook waits a little longer. */
     private static final Duration STOP_WAIT = Duration.ofSeconds(15);
     private static final Duration HOOK_WAIT = STOP_WAIT.plusSeconds(5);
@@ -80,6 +76,11 @@ public final class BotRun {
     private final CountDownLatch done = new CountDownLatch(1);
     /** When Ctrl+C asked for the stop; null before. */
     private volatile Instant stopAsked;
+    /**
+     * The bot's folder, named by every call after the open: the core serves several bots, and an unnamed call may mean
+     * another. Null until the bot is open.
+     */
+    private volatile String bot;
     private long cursor = -1;
 
     /** One read after the cursor: where the runs stood, and whether something was on the game. */
@@ -109,18 +110,31 @@ public final class BotRun {
     }
 
     /**
-     * Ctrl+C: asks the core to stop the run, then waits a while for {@link #run} to see its end. Called from a shutdown
-     * hook, off the run's thread.
+     * Ctrl+C: asks the core to stop the run, waits a while for {@link #run} to see its end, then ends the session.
+     * Called from a shutdown hook, off the run's thread: the JVM halts once it returns, and a session left open holds
+     * its bot in the core a while longer.
      */
     public void stop() {
+        try {
+            stopRun();
+        } finally {
+            tools.close();
+        }
+    }
+
+    private void stopRun() {
         if (done.getCount() == 0) return;
         stopAsked = Instant.now();
-        try {
-            err.println("Stopping the run…");
-            CoreTools.Answer answer = tools.call("stop", Map.of());
-            if (answer.error()) err.println(answer.text());
-        } catch (IOException e) {
-            err.println("The stop did not reach BotMaker's core: " + e.getMessage());
+        String named = bot;
+        // With no bot yet, nothing of this run can run, and an unnamed stop would stop another bot's.
+        if (named != null) {
+            try {
+                err.println("Stopping the run…");
+                CoreTools.Answer answer = tools.call("stop", Map.of("project", named));
+                if (answer.error()) err.println(answer.text());
+            } catch (IOException e) {
+                err.println("The stop did not reach BotMaker's core: " + e.getMessage());
+            }
         }
         try {
             done.await(HOOK_WAIT.toMillis(), TimeUnit.MILLISECONDS);
@@ -136,22 +150,15 @@ public final class BotRun {
             return End.REFUSED;
         }
         err.println(opened.text());
+        bot = folder.toString();
         Read before = follow();
         Instant asked = Instant.now();
 
         Map<String, Object> run = new LinkedHashMap<>();
         entry.ifPresent(title -> run.put("entry", title));
+        run.put("project", bot);
         if (stopAsked != null) return End.STOPPED;
         CoreTools.Answer started = tools.call("run_bot", run);
-        // Studio opens a project in its window: its run tool comes once it is open. A refusal while something runs
-        // is a real one.
-        while (started.error() && opened.text().startsWith(OPENING) && !before.busy() && stopAsked == null
-                && Duration.between(asked, Instant.now()).compareTo(OPEN_WAIT) < 0) {
-            Thread.sleep(poll.toMillis());
-            before = follow();
-            if (before.busy() || stopAsked != null) break;
-            started = tools.call("run_bot", run);
-        }
         if (stopAsked != null && started.error()) return End.STOPPED;
         if (started.error()) {
             err.println(started.text());
@@ -201,7 +208,7 @@ public final class BotRun {
 
     /** Reads after the cursor, prints the lines it gained, and moves the cursor past them. */
     private Read follow() throws IOException {
-        CoreTools.Answer answer = tools.call("read_trace", Map.of("from", cursor));
+        CoreTools.Answer answer = tools.call("read_trace", Map.of("from", cursor, "project", bot));
         if (answer.error()) throw new IOException(answer.text());
         List<String> lines = answer.text().lines().toList();
         Matcher head = lines.isEmpty() ? null : HEAD.matcher(lines.getFirst());

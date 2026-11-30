@@ -50,11 +50,11 @@ final class ToolCommand implements Callable<Integer> {
 
     @Override
     public Integer call() {
-        CoreTools core = CoreTools.onThisComputer();
-        ToolRun run = new ToolRun(core, System.out, System.err, (bot, entry) -> followed(core, bot, entry),
-                Duration.ofMillis(500), Duration.ofSeconds(30));
-        return run.run(new ToolRun.Ask(Optional.ofNullable(plugin), Optional.ofNullable(operation),
-                Optional.ofNullable(project), Path.of("")));
+        try (CoreTools core = CoreTools.onThisComputer()) {
+            ToolRun run = new ToolRun(core, System.out, System.err, (bot, entry) -> followed(core, bot, entry));
+            return run.run(new ToolRun.Ask(Optional.ofNullable(plugin), Optional.ofNullable(operation),
+                    Optional.ofNullable(project), Path.of("")));
+        }
     }
 
     /** A run followed to its end as {@code bot run} follows one, Ctrl+C its stop. */

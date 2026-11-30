@@ -43,7 +43,9 @@ class CoreActsTest {
         Path bot = Path.of("bots", "..", "Nunu");
         assertEquals(new Act(Tool.OPEN_PROJECT, Map.of("path", Path.of("Nunu").toAbsolutePath().toString()), true),
                 Act.open(bot));
-        assertEquals(new Act(Tool.CLOSE_PROJECT, Map.of("keep_run", true), false), Act.close(true));
+        assertEquals(new Act(Tool.CLOSE_PROJECT, Map.of("keep_run", true), false), Act.close(true, false));
+        assertEquals(new Act(Tool.CLOSE_PROJECT, Map.of("keep_run", false, "force", true), false),
+                Act.close(false, true));
         assertEquals(new Act(Tool.RELOAD_PLUGINS, Map.of(), false), Act.reload());
         assertEquals("reload_plugins", Tool.RELOAD_PLUGINS.id());
         assertEquals(Tool.UNKNOWN, Tool.fromId("nope"));
@@ -53,8 +55,8 @@ class CoreActsTest {
     @Test
     void onlyStartAndOpenAreCalledThroughABridgeThatStarts() {
         Fake core = new Fake(true, new CoreTools.Answer("ok", false));
-        for (Act act : List.of(Act.start(), Act.quit(false), Act.stop(null), Act.open(Path.of("x")), Act.close(false),
-                Act.reload())) {
+        for (Act act : List.of(Act.start(), Act.quit(false), Act.stop(null), Act.open(Path.of("x")),
+                Act.close(false, false), Act.reload())) {
             CoreCommand.act(core, act, print(out), print(err));
         }
         assertEquals(List.of(true, false, false, true, false, false), core.starting);
@@ -94,7 +96,7 @@ class CoreActsTest {
     @Test
     void theToolsAnswerIsPrinted() {
         Fake core = new Fake(true, new CoreTools.Answer("Closed NunuSite.", false));
-        assertEquals(0, CoreCommand.act(core, Act.close(false), print(out), print(err)));
+        assertEquals(0, CoreCommand.act(core, Act.close(false, false), print(out), print(err)));
         assertEquals(List.of("close_project " + Map.of("keep_run", false)), core.calls);
         assertEquals("Closed NunuSite.\n", out.toString(StandardCharsets.UTF_8));
     }
@@ -102,7 +104,7 @@ class CoreActsTest {
     @Test
     void aRefusalExitsOne() {
         Fake core = new Fake(true, new CoreTools.Answer("Studio holds NunuSite: close it there.", true));
-        assertEquals(1, CoreCommand.act(core, Act.close(false), print(out), print(err)));
+        assertEquals(1, CoreCommand.act(core, Act.close(false, false), print(out), print(err)));
         assertEquals("Studio holds NunuSite: close it there.\n", err.toString(StandardCharsets.UTF_8));
     }
 
@@ -110,7 +112,7 @@ class CoreActsTest {
     @Test
     void actingOnNoCoreStartsNone() {
         Fake core = new Fake(false, new CoreTools.Answer("ok", false));
-        for (Act act : List.of(Act.quit(false), Act.stop("all"), Act.close(false), Act.reload())) {
+        for (Act act : List.of(Act.quit(false), Act.stop("all"), Act.close(false, false), Act.reload())) {
             assertEquals(CoreCommand.NO_CORE, CoreCommand.act(core, act, print(out), print(err)), act.tool().id());
         }
         assertEquals(List.of(), core.calls);

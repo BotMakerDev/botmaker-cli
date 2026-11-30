@@ -10,7 +10,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -49,7 +48,7 @@ class SeveralStartTest {
 
     private SeveralStart.End start(FakeCore core, Path bot, SeveralStart.Ask ask, boolean answer, List<String> asked) {
         SeveralStart start = new SeveralStart(core, new PrintStream(out, true, StandardCharsets.UTF_8),
-                new PrintStream(err, true, StandardCharsets.UTF_8), Duration.ofMillis(1), question -> {
+                new PrintStream(err, true, StandardCharsets.UTF_8), question -> {
             asked.add(question);
             return answer;
         });
@@ -65,8 +64,9 @@ class SeveralStartTest {
 
         assertEquals(SeveralStart.End.STARTED, end);
         assertEquals(List.of("Start 1 run? [y/N] "), asked);
-        assertEquals(List.of(Map.of("runs", 2, "pins", List.of("INSTANCE=ld-1"), "dry_run", true),
-                Map.of("runs", 2, "pins", List.of("INSTANCE=ld-1"))), core.runBot);
+        assertEquals(List.of(
+                Map.of("runs", 2, "pins", List.of("INSTANCE=ld-1"), "dry_run", true, "project", bot.toString()),
+                Map.of("runs", 2, "pins", List.of("INSTANCE=ld-1"), "project", bot.toString())), core.runBot);
         String shown = out.toString(StandardCharsets.UTF_8);
         assertTrue(shown.startsWith("1 of 2 can run") && shown.contains("1 of 2 started"), shown);
     }

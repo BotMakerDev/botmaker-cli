@@ -6,8 +6,6 @@ package com.botmaker.cli.mcp;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -74,14 +72,12 @@ public final class SeveralStart {
     private final CoreTools tools;
     private final PrintStream out;
     private final PrintStream err;
-    private final Duration poll;
     private final Confirm confirm;
 
-    public SeveralStart(CoreTools tools, PrintStream out, PrintStream err, Duration poll, Confirm confirm) {
+    public SeveralStart(CoreTools tools, PrintStream out, PrintStream err, Confirm confirm) {
         this.tools = tools;
         this.out = out;
         this.err = err;
-        this.poll = poll;
         this.confirm = confirm;
     }
 
@@ -92,13 +88,10 @@ public final class SeveralStart {
         } catch (IOException e) {
             err.println("BotMaker's core did not answer: " + e.getMessage());
             return End.REFUSED;
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return End.NONE_STARTED;
         }
     }
 
-    private End startOnce(Path folder, Ask ask) throws IOException, InterruptedException {
+    private End startOnce(Path folder, Ask ask) throws IOException {
         CoreTools.Answer opened = tools.call("open_project", Map.of("path", folder.toString()));
         if (opened.error()) {
             err.println(opened.text());
@@ -106,16 +99,9 @@ public final class SeveralStart {
         }
         err.println(opened.text());
 
-        Map<String, Object> count = arguments(ask);
+        Map<String, Object> count = arguments(folder, ask);
         count.put("dry_run", true);
         CoreTools.Answer counted = tools.call("run_bot", count);
-        // Studio opens a project in its window: its run tool comes once it is open.
-        Instant asked = Instant.now();
-        while (counted.error() && opened.text().startsWith(BotRun.OPENING)
-                && Duration.between(asked, Instant.now()).compareTo(BotRun.OPEN_WAIT) < 0) {
-            Thread.sleep(poll.toMillis());
-            counted = tools.call("run_bot", count);
-        }
         if (counted.error()) {
             err.println(counted.text());
             return End.NONE_STARTED;
@@ -140,7 +126,7 @@ public final class SeveralStart {
             return End.NONE_STARTED;
         }
 
-        Map<String, Object> start = arguments(ask);
+        Map<String, Object> start = arguments(folder, ask);
         if (ask.allOrNone()) start.put("all_or_none", true);
         CoreTools.Answer started = tools.call("run_bot", start);
         if (started.error()) {
@@ -158,11 +144,15 @@ public final class SeveralStart {
         return End.STARTED;
     }
 
-    /** {@code run_bot}'s arguments for {@code ask}'s runs and pins. */
-    private static Map<String, Object> arguments(Ask ask) {
+    /**
+     * {@code run_bot}'s arguments for {@code ask}'s runs and pins in the bot at {@code folder}, named so the core, which
+     * serves several bots, runs this one.
+     */
+    private static Map<String, Object> arguments(Path folder, Ask ask) {
         Map<String, Object> arguments = new LinkedHashMap<>();
         arguments.put("runs", ask.runs());
         if (!ask.pins().isEmpty()) arguments.put("pins", ask.pins());
+        arguments.put("project", folder.toString());
         return arguments;
     }
 }

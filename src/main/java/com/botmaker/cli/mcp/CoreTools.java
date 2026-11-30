@@ -28,7 +28,12 @@ import java.util.function.Consumer;
  * The core's MCP tools, called by name from the terminal ({@code botmaker bot run}, plan phase 12): a tool's text
  * answer, and whether it was a refusal.
  */
-public interface CoreTools {
+public interface CoreTools extends AutoCloseable {
+
+    /** Ends what the calls went through; nothing to end by default. */
+    @Override
+    default void close() {
+    }
 
     /**
      * A tool's answer: its text, whether the tool refused or failed, and whether no core gave it (none answered and
@@ -80,12 +85,15 @@ public interface CoreTools {
          * tools this calls answer at once.
          */
         private static final Duration CALL_WAIT = Duration.ofSeconds(60);
+        /** The longest {@link #close} waits for the bridge to delete its session. */
+        private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
+        private final Thread relay;
         private volatile boolean closed;
 
-        Bridged(BridgeFactory factory) {
+        public Bridged(BridgeFactory factory) {
             McpBridge bridge = factory.make(Optional.empty(), new QueueInput(lines), new LineOutput(this::answered),
                     Duration.ofSeconds(2));
-            Thread.ofVirtual().name("bot-run-bridge").start(() -> {
+            relay = Thread.ofVirtual().name("bot-run-bridge").start(() -> {
                 try {
                     bridge.run();
                 } catch (IOException | RuntimeException ended) {
@@ -130,6 +138,20 @@ public interface CoreTools {
                     reply.path("result").path("_meta").path(McpBridge.UNREACHED).asBoolean(false));
         }
 
+        /**
+         * Ends the bridge's input and waits for it to delete its session with the core: a session left behind keeps the
+         * bot it opened from the next command's close or quit.
+         */
+        @Override
+        public void close() {
+            lines.add(QueueInput.END);
+            try {
+                relay.join(CLOSE_WAIT);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
         private void answered(String line) {
             try {
                 JsonNode message = JSON.readTree(line);
@@ -143,6 +165,9 @@ public interface CoreTools {
 
     /** What the bridge reads: each queued line, blocking while none is queued. */
     final class QueueInput extends InputStream {
+        /** Queued, it ends the stream; told apart by identity. */
+        private static final byte[] END = new byte[0];
+
         private final LinkedBlockingQueue<byte[]> lines;
         private byte[] current = new byte[0];
         private int at;
@@ -168,6 +193,11 @@ public interface CoreTools {
                     return -1;
                 }
                 at = 0;
+                if (current == END) {
+                    // Left queued, so a read after this one ends too.
+                    lines.add(END);
+                    return -1;
+                }
             }
             int count = Math.min(length, current.length - at);
             System.arraycopy(current, at, into, offset, count);

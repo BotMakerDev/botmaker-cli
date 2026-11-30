@@ -56,7 +56,7 @@ class BotRunTest {
         assertEquals(List.of("── started the bot ──", "hello", "[Flow] clicked Play", "── stopped the bot after 2s ──"),
                 text(out).lines().toList(), "the earlier run's lines are not shown again");
         assertEquals(Map.of("path", bot.toString()), core.calls.getFirst().arguments());
-        assertEquals(Map.of("entry", "Explore map"), core.argumentsOf("run_bot"));
+        assertEquals(Map.of("entry", "Explore map", "project", bot.toString()), core.argumentsOf("run_bot"));
         assertTrue(text(err).contains("Run log: " + bot.resolve("target/botmaker-runs/20261105-120000/run.jsonl")));
     }
 
@@ -71,7 +71,7 @@ class BotRunTest {
 
         assertEquals(BotRun.End.NEVER_STARTED, run(core, bot, Optional.empty()));
         assertEquals("Main.java:3: error: ';' expected\n", text(out));
-        assertEquals(Map.of(), core.argumentsOf("run_bot"));
+        assertEquals(Map.of("project", bot.toString()), core.argumentsOf("run_bot"));
         assertFalse(text(err).contains("Run log:"), "no run, no log");
     }
 
@@ -108,9 +108,15 @@ class BotRunTest {
         while (!core.started()) Thread.sleep(5);
         run.stop();
 
+        assertTrue(core.closed, "the JVM halts once the hook returns: the session has ended by then");
         assertEquals(BotRun.End.STOPPED, end.get(5, TimeUnit.SECONDS));
         assertTrue(text(err).contains("The run was stopped."));
         assertTrue(text(out).contains("── stopped the bot after 1s ──"), "the last lines still come");
+        // Every call after the open, the stop too: the core serves several bots, and an unnamed call may mean another.
+        assertTrue(core.calls.stream().anyMatch(call -> call.tool().equals("stop")));
+        for (FakeCore.Call call : core.calls.subList(1, core.calls.size())) {
+            assertEquals(bot.toString(), call.arguments().get("project"), call.tool());
+        }
     }
 
     @Test
@@ -159,6 +165,12 @@ class BotRunTest {
         String refuse;
         Runnable onStop = () -> {};
         private boolean asked;
+        volatile boolean closed;
+
+        @Override
+        public void close() {
+            closed = true;
+        }
 
         FakeCore(List<String> earlier) {
             log = new ArrayList<>(earlier);

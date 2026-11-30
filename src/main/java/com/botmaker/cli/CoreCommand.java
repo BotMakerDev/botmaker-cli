@@ -137,10 +137,11 @@ final class CoreCommand implements Callable<Integer> {
     }
 
     @Command(name = "quit", header = "End the core.",
-            description = "Refused while a bot runs, and while Studio is attached unless --force.",
+            description = "Refused while a bot runs, and, unless --force, while Studio is attached or an assistant "
+                    + "session works on a bot.",
             mixinStandardHelpOptions = true)
     static final class Quit implements Callable<Integer> {
-        @Option(names = "--force", description = "Quit with Studio attached: it joins a fresh core.")
+        @Option(names = "--force", description = "Quit with Studio or an assistant attached: each joins a fresh core.")
         private boolean force;
 
         @Override
@@ -153,7 +154,8 @@ final class CoreCommand implements Callable<Integer> {
             description = "A fresh core runs the jars built now. With no core running, starts one.",
             mixinStandardHelpOptions = true)
     static final class Restart implements Callable<Integer> {
-        @Option(names = "--force", description = "Restart with Studio attached: it joins the fresh core.")
+        @Option(names = "--force", description = "Restart with Studio or an assistant attached: each joins the fresh "
+                + "core.")
         private boolean force;
 
         @Override
@@ -175,7 +177,7 @@ final class CoreCommand implements Callable<Integer> {
     }
 
     @Command(name = "open", header = "Open a project in the core, starting it if none runs.",
-            description = "Studio, when attached, opens it itself.", mixinStandardHelpOptions = true)
+            description = "Studio's window keeps what it shows.", mixinStandardHelpOptions = true)
     static final class Open implements Callable<Integer> {
         @CommandLine.Parameters(index = "0", paramLabel = "<dir>", description = "The project's folder.")
         private Path dir;
@@ -187,14 +189,18 @@ final class CoreCommand implements Callable<Integer> {
     }
 
     @Command(name = "close", header = "Close the project open in the core.",
-            description = "Refused while Studio holds it: Studio closes it itself.", mixinStandardHelpOptions = true)
+            description = "Refused while Studio holds it (Studio closes it itself), and, unless --force, while an "
+                    + "assistant session works on it.",
+            mixinStandardHelpOptions = true)
     static final class Close implements Callable<Integer> {
         @Option(names = "--keep-run", description = "Let a bot running now finish first.")
         private boolean keepRun;
+        @Option(names = "--force", description = "Close it though an assistant session works on it.")
+        private boolean force;
 
         @Override
         public Integer call() {
-            return act(Core.onThisComputer(), Act.close(keepRun), System.out, System.err);
+            return act(Core.onThisComputer(), Act.close(keepRun, force), System.out, System.err);
         }
     }
 
@@ -288,8 +294,10 @@ final class CoreCommand implements Callable<Integer> {
             return new Act(Tool.OPEN_PROJECT, Map.of("path", dir.toAbsolutePath().normalize().toString()), true);
         }
 
-        static Act close(boolean keepRun) {
-            return new Act(Tool.CLOSE_PROJECT, Map.of("keep_run", keepRun), false);
+        /** {@code force} is sent only when set: an older core's schema allows no argument it does not name. */
+        static Act close(boolean keepRun, boolean force) {
+            return new Act(Tool.CLOSE_PROJECT,
+                    force ? Map.of("keep_run", keepRun, "force", true) : Map.of("keep_run", keepRun), false);
         }
 
         static Act reload() {
@@ -372,10 +380,13 @@ final class CoreCommand implements Callable<Integer> {
     static int act(Core core, Act act, PrintStream out, PrintStream err) {
         try {
             if (!act.startsOne() && !core.runs()) return noCore(err);
-            CoreTools.Answer answer = core.tools(act.startsOne()).call(act.tool().id(), act.arguments());
-            (answer.error() ? err : out).println(answer.text());
-            if (answer.unreached()) return NO_CORE;
-            return answer.error() ? 1 : 0;
+            // Closed once answered: a session left open would hold the bot from the next command.
+            try (CoreTools tools = core.tools(act.startsOne())) {
+                CoreTools.Answer answer = tools.call(act.tool().id(), act.arguments());
+                (answer.error() ? err : out).println(answer.text());
+                if (answer.unreached()) return NO_CORE;
+                return answer.error() ? 1 : 0;
+            }
         } catch (IOException unreached) {
             err.println(unreached.getMessage());
             return NO_CORE;

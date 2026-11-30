@@ -41,7 +41,10 @@ became BotMaker's release engine; `botmaker release` now only says so (`MovedCom
   `tools/list_changed` to the client; a call the stopped core never received (`NotSent`) is sent once to the next; it
   adds only `start_studio`, which after a `quit_studio` waits up to a minute for that Studio to leave; it caches no
   tool list and relays the core's notifications as they come. `bot run` is a client of it
-  through `CoreTools.Bridged`, and follows a run by `read_trace`'s cursor, never by matching its text. `bot run
+  through `CoreTools.Bridged`, and follows a run by `read_trace`'s cursor, never by matching its text. A command
+  closes its `CoreTools`, which ends its MCP session, so it holds no bot once it ends, and every call after an open
+  names its bot as `project` (2026-11-30, plan `2026-11-30-core-coexistence.md`: the core serves several bots and
+  sessions). `bot run
   --runs` (`SeveralStart`) reads only the first words of `run_bot {runs}`, `K of N can run` / `K of N started`, which
   the core's `CLAUDE.md` names as read here. `botmaker tool` (`ToolRun`) reads the core's `operations` JSON
   (`mcp.Operations`), calls a plugin's tool by the MCP name it lists and starts a run through `BotRun`; it knows no
