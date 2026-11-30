@@ -12,11 +12,9 @@ the bot half already had to spell its noun. The most-typed verb in the program b
 things a person creates here and `--help` was the only place that fact appeared.
 
 It was taken as a **break**, not as aliases: v0.x, an install base days old, and a permanent second spelling
-of every verb is worse to carry than one rename. `MovedCommand` holds the four old paths as *hidden* aliases
-of one command that **runs nothing** — it prints where the verb went and exits 2. The value over deleting
-them is the difference between `Unmatched argument: 'validate'` and ``moved: use `botmaker plugin
-validate` ``; delete the class at 1.0.0. Which alias was typed is read off the root's original arguments,
-since picocli reports the primary name and three of the four users would otherwise be told the wrong verb.
+of every verb is worse to carry than one rename. Until 2026-11-30 `MovedCommand` held the four old paths (and
+`release`) as *hidden* aliases of one command that ran nothing, printed where the verb went and exited 2; it was
+deleted then, so they fail as picocli's `Unmatched argument: 'validate'`.
 
 `doctor` is the other new verb and belongs to neither noun. It reports Java, Maven (through
 `Mvn.executable`, so it names the Maven the other verbs will actually run), `gh`, `gh auth`,

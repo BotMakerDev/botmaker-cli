@@ -19,10 +19,8 @@ import java.util.concurrent.Callable;
  *
  * <p><b>The fix is symmetry, and it was taken as a break rather than as an alias.</b> The install base is a
  * dnf/apt repository days old and the tool is v0.x; a permanent second spelling of every verb is a worse
- * thing to carry than one rename. The four old paths survive only as {@link MovedCommand} — hidden, running
- * nothing, printing where the verb went and exiting 2 — because the difference between
- * {@code Unmatched argument: 'validate'} and {@code moved: use `botmaker plugin validate`} is the whole
- * value of a break somebody has to notice.
+ * thing to carry than one rename. The four old paths survived as a hidden command that only printed where the
+ * verb went, until it was deleted on 2026-11-30; they now fail as {@code Unmatched argument}.
  *
  * <p>A noun holds no state of its own: the three collaborators are {@link Main}'s, built once there because
  * {@code --quiet} is not known until parsing is done.

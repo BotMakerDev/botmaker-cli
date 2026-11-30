@@ -31,8 +31,8 @@ import java.util.concurrent.Callable;
  *
  * <p>Those four sat at the top level until 2026-09-05, where they meant <em>plugin</em> and said so nowhere:
  * a bot already had to spell its noun ({@code botmaker bot new}), so the bare {@code new} was the asymmetry.
- * The rename is a break, taken while the tool is v0.x rather than carried as aliases forever; the old paths
- * survive as {@link MovedCommand}, which runs nothing and names its replacement.
+ * The rename is a break, taken while the tool is v0.x rather than carried as aliases; the old paths are gone
+ * (2026-11-30) and picocli answers {@code Unmatched argument}.
  *
  * <p><b>Exit codes are a contract, because CI reads them.</b> {@code 0} success, {@code 1} the thing failed,
  * {@code 2} the command line was wrong. A validation failure is {@code 1} and not {@code 2}: a plugin that
@@ -59,7 +59,7 @@ import java.util.concurrent.Callable;
         subcommands = {PluginCommand.class, BotCommand.class, DoctorCommand.class,
                 ReportsCommand.class, CompletionCommand.class, McpBridgeCommand.class, AiCommand.class,
                 McpCommand.class, UpdateCommand.class, ToolCommand.class, CoreCommand.class, AdvisoryCommand.class,
-                MovedCommand.class, StudioCommand.class})
+                StudioCommand.class})
 public final class Main implements Callable<Integer> {
 
     /**

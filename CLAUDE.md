@@ -9,7 +9,7 @@ phase 7 of the plugin-ecosystem plan.
 The design, its history and the reasons behind it are in `docs/architecture/`, one file per section (moved
 there unchanged on 2026-10-05). `docs/architecture/release-library.md` and `docs/release-port-divergences.md` are
 history: the release library (`com.botmaker.cli.release`, `botmaker release`) was removed on 2026-11-13, when sluice
-became BotMaker's release engine; `botmaker release` now only says so (`MovedCommand`).
+became BotMaker's release engine; `botmaker release` no longer exists (its notice, `MovedCommand`, went on 2026-11-30).
 
 ## Read before touching
 
@@ -17,7 +17,7 @@ became BotMaker's release engine; `botmaker release` now only says so (`MovedCom
 |---|---|
 | the two artifacts, `com.botmaker.cli.validate`, picocli, the shade setup | `two-artifacts.md` |
 | `packaging/nfpm.yaml`, the dnf/apt repositories | `packaging.md` |
-| the `plugin`/`bot` verbs, `MovedCommand`, `doctor`, `BlankProject` | `nouns.md` |
+| the `plugin`/`bot` verbs, `doctor`, `BlankProject` | `nouns.md` |
 | `com.botmaker.cli.publish` (`Publish`, `NextVersion`, `CatalogPr`, `Version`, `Level`, `Jitpack`), the publish commands | `publish-entry.md` |
 | `com.botmaker.cli.catalog` (the check, the merge policy, the index) | `catalog-gate.md` |
 | `Subjects`, `Console.reportAside` | `registry-gate.md` (the registry's gate, removed 2026-10-23; history) |

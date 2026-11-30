@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Removed
+
+- `MovedCommand`: `botmaker new|validate|run|publish|release` no longer print where they went; picocli answers
+  `Unmatched argument` (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 7). No caller was left in the
+  umbrella's workflows, scripts or `sluice.yml`.
+
 ### Added
 
 - `botmaker core close --force` closes a bot an assistant session works on (2026-11-30, plan

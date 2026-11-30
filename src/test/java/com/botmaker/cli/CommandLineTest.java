@@ -64,23 +64,13 @@ class CommandLineTest {
         }
     }
 
-    /**
-     * The four verbs that moved say so, and run nothing.
-     *
-     * <p>Exit 2 rather than 1: a verb that no longer exists is a command line that was wrong, not a plugin
-     * that failed to validate. And the message names the verb <em>as typed</em> — all four are aliases of
-     * one hidden command, so a reply naming picocli's primary name would tell three of the four users the
-     * wrong thing.
-     */
+    /** The old top-level verbs are gone: a command line that was wrong, exit 2, nothing run. */
     @Test
-    void the_moved_verbs_name_their_replacement_and_do_not_run() {
-        for (String verb : new String[]{"new", "validate", "run", "publish"}) {
+    void the_old_top_level_verbs_are_unknown() {
+        for (String verb : new String[]{"new", "validate", "run", "publish", "release"}) {
             Captured captured = capture(() -> Main.run(new String[]{verb, "whatever"}));
 
             assertEquals(CommandLine.ExitCode.USAGE, captured.exitCode, verb);
-            assertTrue(captured.err.contains("botmaker plugin " + verb),
-                    "expected `" + verb + "` to point at `botmaker plugin " + verb + "`; got:\n"
-                            + captured.err);
         }
     }
 
