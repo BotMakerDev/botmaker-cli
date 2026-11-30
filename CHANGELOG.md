@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- The core the MCP bridge starts runs from a private copy of its class folders and `-SNAPSHOT` jars
+  (2026-11-30, plan `2026-11-30-core-coexistence.md` phase 3), so a `mvn install` no longer breaks the running core
+  with `NoClassDefFoundError`. The next start takes what is built then.
 - `bot run`, `bot run --runs` and `tool` name their bot on every call, so Studio or an assistant working on another
   bot no longer receives their run, their stop or their tool call.
 - A command ends its session with the core as it ends, so it no longer holds its bot from the next `core close` or

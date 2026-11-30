@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.mcp;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -11,8 +12,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -38,6 +41,23 @@ class CoreProcessTest {
         assertEquals(List.of("mvn", "-B", "-o", "-q", "-pl", "botmaker-studio",
                 "org.apache.maven.plugins:maven-dependency-plugin:3.6.1:build-classpath",
                 "-Dmdep.includeScope=runtime", "-Dmdep.outputFile=" + out), CoreProcess.resolveCommand("mvn", out));
+    }
+
+    @Test
+    void theCoreRunsFromCopiesWhileTheSavedCommandKeepsTheOriginals(@TempDir Path dir) throws IOException {
+        Path classes = Files.createDirectories(dir.resolve("classes"));
+        Path cache = Files.createDirectory(dir.resolve("cache"));
+        List<String> saved = List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", classes.toString(), "NoSuchCore");
+        new ObjectMapper().writeValue(cache.resolve(CoreProcess.COMMAND_FILE).toFile(), Map.of("command", saved));
+
+        Optional<String> why = new CoreProcess(cache, () -> false).start();
+
+        assertTrue(why.orElseThrow().contains("stopped as it started"), why.orElseThrow());
+        assertEquals(saved, CoreProcess.command(cache).orElseThrow());
+        try (Stream<Path> copies = Files.list(cache.resolve("core-cp"))) {
+            assertTrue(copies.anyMatch(Files::isDirectory), "it ran from a copy");
+        }
     }
 
     @Test

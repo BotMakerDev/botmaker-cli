@@ -4,6 +4,7 @@
 package com.botmaker.cli.mcp;
 
 import com.botmaker.cli.Mvn;
+import com.botmaker.plugin.host.ClasspathSnapshot;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -12,6 +13,7 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -49,6 +51,8 @@ public final class CoreProcess implements McpBridge.CoreStart {
     static final String COMMAND_FILE = "core-command.json";
     /** {@code CoreLauncher.START_LOCK}. */
     static final String START_LOCK = "core.lock";
+    /** Where the copies a core runs from are kept, in the core's folder. */
+    static final String SNAPSHOTS = "core-cp";
     /** {@code CoreLauncher.WAIT}. */
     private static final Duration WAIT = Duration.ofSeconds(30);
     private static final Duration PAUSE = Duration.ofMillis(200);
@@ -109,7 +113,7 @@ public final class CoreProcess implements McpBridge.CoreStart {
                 }
                 Path log = dir.resolve("core.log");
                 // Never this process's stdout: that is the protocol. The core outlives the bridge, to end its runs.
-                Process process = new ProcessBuilder(command.get()).redirectErrorStream(true)
+                Process process = new ProcessBuilder(snapshotted(command.get(), dir)).redirectErrorStream(true)
                         .redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile()))
                         .redirectInput(ProcessBuilder.Redirect.from(nullFile())).start();
                 long until = System.nanoTime() + WAIT.toNanos();
@@ -203,6 +207,20 @@ public final class CoreProcess implements McpBridge.CoreStart {
         String path = classpath.isEmpty() ? classes.toString() : classes + File.pathSeparator + classpath;
         return List.of(java.toString(), "--enable-native-access=ALL-UNNAMED", "-cp", path, CORE_MAIN, CORE_DIR,
                 dir.toString());
+    }
+
+    /**
+     * {@code command} as a core is started with it: its class folders and {@code -SNAPSHOT} jars copied into
+     * {@code dir} ({@link ClasspathSnapshot}), so a build under the running core leaves it whole. The saved command
+     * keeps the originals, so the next start takes what is built then. As it is when they cannot be copied.
+     */
+    public static List<String> snapshotted(List<String> command, Path dir) {
+        try {
+            return ClasspathSnapshot.command(command, dir.resolve(SNAPSHOTS));
+        } catch (IOException | InvalidPathException e) {
+            System.err.println("The core runs from its build, not a copy of it: " + e.getMessage());
+            return command;
+        }
     }
 
     /** The command a Studio saved in {@code dir}; empty when none did, or it cannot be read. */
