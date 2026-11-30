@@ -5,12 +5,16 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.15.0] — 2026-11-30
 
 ### Changed
 
 - The params types come from `botmaker-bot-api` (2026-11-29, spec `2026-11-29-bot-contract-design.md`); CI installs
   bot-api before the contract.
+- Built against botmaker-studio-api 0.22.0 (was 0.20.0).
+- Built against botmaker-plugin-host 0.15.0 (was 0.14.2).
+- Built against botmaker-plugin-archetype 0.13.0 (was 0.11.2).
+- Built against botmaker-java 0.5.0 (was 0.4.2).
 
 ### Added
 
