@@ -1081,8 +1081,9 @@ public final class PluginValidator {
 
     /**
      * A pool fills a parameter its own plugin declares among its values, and one of a bot: the host deals a run a
-     * value only for a parameter it bound to a method of the bot's group (2026-11-15). The candidates are this PC's
-     * data, so none is asked here. A {@code pools()} that throws is the holders check's to say.
+     * value only for a parameter it bound to a method of the bot's group (2026-11-15). Or it fills a type the plugin
+     * declares, so a host can write its candidates (2026-11-30). The candidates are this PC's data, so none is asked
+     * here. A {@code pools()} that throws is the holders check's to say.
      */
     private static List<String> poolProblems(String plugin, StudioPlugin declaring, List<ManagedValue<?>> values) {
         List<PluginPool<?>> pools;
@@ -1097,7 +1098,14 @@ public final class PluginValidator {
         }
         List<String> problems = new ArrayList<>();
         for (PluginPool<?> pool : nonNull(pools)) {
-            ManagedParam<?> parameter = pool.parameter();
+            if (pool.parameter().isEmpty()) {
+                if (!declares(declaring, pool.type())) {
+                    problems.add(plugin + ": the pool for the type " + pool.type().getName() + " fills a type its"
+                            + " types() do not declare, so no host writes its candidates");
+                }
+                continue;
+            }
+            ManagedParam<?> parameter = pool.parameter().get();
             String at = plugin + ": the pool for \"" + parameter.id() + "\"";
             ManagedValue<?> value = declared.get(parameter.id());
             if (value == null) {
@@ -1111,6 +1119,16 @@ public final class PluginValidator {
             }
         }
         return problems;
+    }
+
+    /** Whether {@code declaring} declares {@code type}; a declaration that throws is the types check's to say. */
+    private static boolean declares(StudioPlugin declaring, Class<?> type) {
+        try {
+            return nonNull(declaring.types()).stream().anyMatch(one -> one.type() == type)
+                    || nonNull(declaring.componentTypes()).stream().anyMatch(one -> one.type() == type);
+        } catch (RuntimeException | LinkageError e) {
+            return true;
+        }
     }
 
     private static List<String> managedProblems(String plugin, ManagedValue<?> value,

@@ -909,7 +909,7 @@ class PluginValidatorTest {
                 + ".in(GreetingValue.Holder.VALUES).startsAs(GoodPlugin::first).shown(\"\").because(\"why\")";
     }
 
-    /** The good plugin declaring {@code values}, and a pool for the parameter {@code pooled}. */
+    /** The good plugin declaring {@code values}, and a pool for the parameter or type {@code pooled}. */
     private static String pooling(String pooled, String... values) {
         return managing(values)
                 .replace(".values(Values.class)", ".values(Values.class).pools(Pools.class)")
@@ -917,7 +917,7 @@ class PluginValidatorTest {
                         + " public static final class Pools implements com.botmaker.plugin.api.PoolHolder {"
                         + " @Override public List<com.botmaker.plugin.api.run.PluginPool<?>> pools() {"
                         + " return List.of(com.botmaker.plugin.api.run.PluginPool.fills(" + pooled + ")"
-                        + ".from(services -> List.of(\"a\", \"b\"))); } } " + TYPES);
+                        + ".from(services -> List.of())); } } " + TYPES);
     }
 
     @Test
@@ -935,6 +935,22 @@ class PluginValidatorTest {
         CheckResult managed = result(PluginValidator.validate(subject), Check.MANAGED);
         assertEquals(Status.FAIL, managed.status());
         assertTrue(managed.detail().getFirst().contains("do not declare"), managed.detail()::toString);
+    }
+
+    /** The type is one of the plugin's, so a host writes its candidates. */
+    @Test
+    void a_pool_for_a_declared_type_passes(@TempDir Path dir) throws IOException {
+        PluginSubject subject = subject(dir, GOOD_POM, pooling("Greeting.class"), GOOD_API);
+        CheckResult managed = result(PluginValidator.validate(subject), Check.MANAGED);
+        assertEquals(Status.PASS, managed.status(), managed::toString);
+    }
+
+    @Test
+    void a_pool_for_a_type_the_plugin_does_not_declare_fails(@TempDir Path dir) throws IOException {
+        PluginSubject subject = subject(dir, GOOD_POM, pooling("String.class"), GOOD_API);
+        CheckResult managed = result(PluginValidator.validate(subject), Check.MANAGED);
+        assertEquals(Status.FAIL, managed.status());
+        assertTrue(managed.detail().getFirst().contains("types() do not declare"), managed.detail()::toString);
     }
 
     @Test
