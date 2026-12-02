@@ -195,8 +195,9 @@ class McpBridgeTest {
     }
 
     @Test
-    void neitherSandboxNorFlagAddsNothing() {
-        assertEquals(Map.of(), McpBridge.environment("", false));
+    void uiOffIsSaidSinceADevStudioServesItByDefault() {
+        assertEquals(Map.of(), McpBridge.environment("", null), "left out: Studio's default, the ui tool served");
+        assertEquals(Map.of("BOTMAKER_MCP_UI", "0"), McpBridge.environment("", false));
         assertEquals(Map.of("BOTMAKER_MCP_UI", "1"), McpBridge.environment(" ", true));
     }
 

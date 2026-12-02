@@ -365,7 +365,7 @@ public final class McpBridge {
             } else if (method.equals("tools/call") && START.equals(message.path("params").path("name").asText())) {
                 JsonNode arguments = message.path("params").path("arguments");
                 reply(message, start(arguments.path("project").asText(""), arguments.path("home").asText(""),
-                        arguments.path("ui").asBoolean(false)));
+                        arguments.path("ui").isBoolean() ? arguments.path("ui").asBoolean() : null));
             } else {
                 if (method.equals("tools/call") && QUIT.equals(message.path("params").path("name").asText())) {
                     quitAt = System.nanoTime();
@@ -650,20 +650,24 @@ public final class McpBridge {
         properties.putObject("home").put("type", "string")
                 .put("description", "a sandbox folder for Studio's projects, settings and bots (BOTMAKER_HOME)");
         properties.putObject("ui").put("type", "boolean")
-                .put("description", "serve the ui tool over Studio's own windows (BOTMAKER_MCP_UI)");
+                .put("description", "serve the ui tool over Studio's own windows (BOTMAKER_MCP_UI); true when left "
+                        + "out, false to start a Studio without it");
         return tool;
     }
 
-    /** The environment start_studio adds for {@code home} and {@code ui}: nothing for neither. */
-    public static Map<String, String> environment(String home, boolean ui) {
+    /**
+     * The environment start_studio adds for {@code home} and {@code ui}: nothing for neither. {@code ui} null leaves
+     * Studio's own default, which serves the ui tool in a dev Studio (2026-12-02); false says it off.
+     */
+    public static Map<String, String> environment(String home, Boolean ui) {
         Map<String, String> out = new LinkedHashMap<>();
         if (!home.isBlank()) out.put(HOME_ENV, Path.of(home.strip()).toAbsolutePath().normalize().toString());
-        if (ui) out.put(UI_ENV, "1");
+        if (ui != null) out.put(UI_ENV, ui ? "1" : "0");
         return out;
     }
 
     /** start_studio: Studio started, or found running, and its tools listed again once its endpoint answers. */
-    private ObjectNode start(String project, String home, boolean ui) {
+    private ObjectNode start(String project, String home, Boolean ui) {
         Map<String, String> asked = environment(home, ui);
         Connection already = connect();
         if (already != null && studioAttached(already) && quitAt != 0) {
@@ -713,8 +717,8 @@ public final class McpBridge {
             return toolText("Studio did not start: " + failed.getMessage(), true);
         }
         // Studio ties to the core once it has something to serve: a project, or the ui tool. On the bot list with
-        // neither it serves nothing, so the wait is short.
-        boolean ties = !project.isBlank() || ui;
+        // neither it serves nothing, so the wait is short. A dev Studio serves the ui tool unless told not to.
+        boolean ties = !project.isBlank() || !Boolean.FALSE.equals(ui);
         long until = System.nanoTime() + (ties ? STARTING : SHOWING).toNanos();
         while (System.nanoTime() < until) {
             Connection now = connect();
