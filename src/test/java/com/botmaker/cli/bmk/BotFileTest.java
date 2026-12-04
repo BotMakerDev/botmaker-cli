@@ -178,18 +178,18 @@ class BotFileTest {
         }
     }
 
-    /** A run copy fills its private {@code params/} from the author's starting copy (2026-11-04). */
+    /** A parameter's declaration is source, so a {@code .bmk} carries it; the old starting copy is no source. */
     @Test
-    void aBmkCarriesTheStartingParams(@TempDir Path tmp) throws IOException {
+    void aBmkCarriesTheDeclarationsAndNotAStartingCopy(@TempDir Path tmp) throws IOException {
         Fixture f = fixture(tmp);
-        String relative = "starting-params/bot/RunChoices.java";
+        String relative = "src/main/java/com/bot/params/bot/RunChoices.java";
         f.sources().put(relative, bytes("class RunChoices {}"));
 
         Path into = tmp.resolve("unpacked");
         BotFile.read(written(tmp, f, "bot.bmk"), into);
 
         assertArrayEquals(bytes("class RunChoices {}"), Files.readAllBytes(into.resolve(relative)));
-        assertFalse(BotFile.isSource("starting-params/notes.txt"), "only the group files the fit reads");
+        assertFalse(BotFile.isSource("starting-params/bot/RunChoices.java"));
     }
 
     /** A plugin's state of the bot is this machine's: even committed, no {@code .bmk} takes it (2026-11-03). */
