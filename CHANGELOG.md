@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- `plugin validate` judges a declared call by its factory's parts alone (2026-12-12, plan
+  `2026-12-11-recorded-chains.md` phase 8): declared links are gone from the contract.
+
 - **`start_studio` starts a Studio Claude can drive** (2026-12-02): `ui` left out keeps a dev Studio's default, the
   `ui` tool served; `ui: false` starts one without it. A Studio already running is "runs already" whatever its ui.
 - `plugin validate` refuses a pool for a type the plugin's `types()` do not declare (2026-11-30, spec

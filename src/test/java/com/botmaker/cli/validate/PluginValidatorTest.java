@@ -513,43 +513,6 @@ class PluginValidatorTest {
         assertTrue(types.detail().getFirst().contains("does not survive"), types.detail()::toString);
     }
 
-    /** A call written with withers: its factory takes the parts before theirs, which the check must not count. */
-    private static final String TASK_PLUGIN = """
-            package p;
-            import com.botmaker.plugin.api.DeclaredPlugin;
-            import com.botmaker.plugin.api.StudioPlugin;
-            import com.botmaker.plugin.api.TypeHolder;
-            import com.botmaker.plugin.api.value.ComponentType;
-            import com.botmaker.plugin.api.value.DeclaredCall;
-            import com.botmaker.plugin.api.value.PluginType;
-            import java.util.List;
-            public final class TaskPlugin extends DeclaredPlugin {
-                public TaskPlugin() { super(StudioPlugin.declare().types(Parts.class)); }
-                public static final class Parts implements TypeHolder {
-                    @Override public List<PluginType<?>> types() { return List.of(); }
-                    @Override public List<ComponentType<?>> components() { return List.of(TASK); }
-                }
-                public record Task(String name, String note, boolean home) {
-                    public static Task of(String name) { return new Task(name, "", false); }
-                    public Task described(String note) { return new Task(name, note, home); }
-                    public Task goesHome() { return new Task(name, note, true); }
-                }
-                public static final DeclaredCall<Task> TASK = ComponentType.part(Task.class)
-                        .writtenAs(Task::of, Task::name)
-                        .with(Task::described, Task::note)
-                        .flag(Task::goesHome, Task::home);
-            }
-            """;
-
-    @Test
-    void a_call_with_withers_is_judged_on_its_factorys_parts(@TempDir Path dir) throws IOException {
-        Path classes = compile(dir, GOOD_PLUGIN, GOOD_API, TASK_PLUGIN);
-        List<Path> classpath = declare(classes, "p.GoodPlugin", "p.TaskPlugin");
-        CheckResult types = result(PluginValidator.validate(PluginSubject.local(classpath, null)),
-                Check.TYPES);
-        assertEquals(Status.PASS, types.status(), types::toString);
-    }
-
     /**
      * A type written by two factories, each {@code when} its own values: {@code Tag.named("x")} for the fresh one,
      * {@code Tag.numbered(n)} for a numbered one, which refuses 0. The fresh value is the first's to write.
