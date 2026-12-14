@@ -5,7 +5,7 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.16.0] — 2026-12-14
 
 ### Changed
 
@@ -18,6 +18,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `ui` tool served; `ui: false` starts one without it. A Studio already running is "runs already" whatever its ui.
 - `plugin validate` refuses a pool for a type the plugin's `types()` do not declare (2026-11-30, spec
   `2026-11-30-linked-parameters-design.md`).
+- Built against botmaker-studio-api 0.23.0 (was 0.22.0).
+- Built against botmaker-plugin-host 0.16.0 (was 0.15.0).
+- Built against botmaker-plugin-archetype 0.14.0 (was 0.13.0).
+- Built against botmaker-java 0.6.0 (was 0.5.0).
 
 ### Removed
 
