@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- `plugin validate`'s stub contexts answer `set(Object)` as the contract now does and serve no `source()`
+  (2026-12-14, plan `2026-12-13-plugin-expressions.md` phase 10).
 - `plugin validate` judges a declared call by its factory's parts alone (2026-12-12, plan
   `2026-12-11-recorded-chains.md` phase 8): declared links are gone from the contract.
 

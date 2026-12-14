@@ -38,7 +38,7 @@ final class StubContexts {
      * resolve. This is the shape a call-site-matched editor is looking for, and it must answer "not mine"
      * without throwing — a validator has no bot to resolve a call in.
      */
-    static SlotContext slot(Class<?> type, int argIndex, String currentSource) {
+    static SlotContext slot(Class<?> type, int argIndex) {
         return new SlotContext() {
             @Override
             public TypeRef type() {
@@ -51,12 +51,8 @@ final class StubContexts {
             }
 
             @Override
-            public void set(Object value) {
-            }
-
-            @Override
-            public String source() {
-                return currentSource == null ? "" : currentSource;
+            public Optional<String> set(Object value) {
+                return Optional.empty();
             }
 
             @Override
@@ -81,7 +77,7 @@ final class StubContexts {
      * An editor chosen by the call must decline this one, which is the property the archetype's generated
      * test holds and the reason the validator asks both shapes rather than only the slot.
      */
-    static ValueContext row(Class<?> type, String source) {
+    static ValueContext row(Class<?> type) {
         return new ValueContext() {
             @Override
             public TypeRef type() {
@@ -94,12 +90,8 @@ final class StubContexts {
             }
 
             @Override
-            public void set(Object value) {
-            }
-
-            @Override
-            public String source() {
-                return source == null ? "" : source;
+            public Optional<String> set(Object value) {
+                return Optional.empty();
             }
 
             @Override

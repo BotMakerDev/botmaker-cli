@@ -1297,12 +1297,12 @@ public final class PluginValidator {
     private static List<String> answers(StudioPlugin plugin, int index, SlotEditor editor) {
         List<String> problems = new ArrayList<>();
         try {
-            editor.matches(StubContexts.slot(String.class, 0, "\"x\""));
+            editor.matches(StubContexts.slot(String.class, 0));
         } catch (RuntimeException | LinkageError e) {
             problems.add(safeId(plugin) + ": slotEditors()[" + index + "].matches threw on a slot: " + e);
         }
         try {
-            editor.matches(StubContexts.row(String.class, "x"));
+            editor.matches(StubContexts.row(String.class));
         } catch (RuntimeException | LinkageError e) {
             problems.add(safeId(plugin) + ": slotEditors()[" + index + "].matches threw on a Parameters row"
                     + " (a row has no call behind it, so it has no enclosingExecutable()/argIndex()): " + e);
@@ -1380,7 +1380,7 @@ public final class PluginValidator {
     private static String drawerOf(Class<?> cls, Map<SlotEditor, String> drawers) {
         for (Map.Entry<SlotEditor, String> each : drawers.entrySet()) {
             try {
-                if (each.getKey().matches(StubContexts.row(cls, ""))) return each.getValue();
+                if (each.getKey().matches(StubContexts.row(cls))) return each.getValue();
             } catch (RuntimeException | LinkageError e) {
                 // not a picker; EDITORS reports the throw
             }
