@@ -145,8 +145,8 @@ public final class Publish {
             owner(path, listed, repo, account);
             if (target.kind() == EntryPath.Kind.PLUGIN) releasedParent(target.dir());
         }
-        Map<String, String> build = fresh && target.kind() == EntryPath.Kind.PLUGIN
-                ? JitpackFiles.stale(target.dir()) : Map.of();
+        // A bot too (2026-12-14): another bot calls a release of it, which the core resolves from JitPack.
+        Map<String, String> build = fresh ? JitpackFiles.stale(target.dir()) : Map.of();
         Optional<String> platformsPom = fresh && target.kind() == EntryPath.Kind.BOT
                 ? platformsPom(target.dir(), request.platforms()) : Optional.empty();
         if (request.dryRun()) {

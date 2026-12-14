@@ -282,7 +282,10 @@ class PublishTest {
         String bmk = facts.assets.get("somedev/farmbot@v0.1.0/farmbot-0.1.0.bmk");
         assertEquals(new BotEntry("somedev/farmbot", List.of(ApprovedRelease.ofBot("v0.1.0",
                 FakeFacts.commitOf("v0.1.0"), bmk)), false), opened.entry());
-        assertEquals("gh repo create somedev/farmbot --source . --push --public", runner.commands().getFirst());
+        // the JitPack build is committed first, and the new repository is pushed with it
+        List<String> commands = runner.commands();
+        assertEquals("git add -- " + String.join(" ", JitpackFiles.PATHS), commands.getFirst());
+        assertEquals("gh repo create somedev/farmbot --source . --push --public", commands.get(2));
     }
 
     /** A bot's release step writes its .bmk from the tagged HEAD, attaches it, and pins what it attached. */
@@ -301,6 +304,10 @@ class PublishTest {
         assertTrue(sha != null && sha.matches("[0-9a-f]{64}"), String.valueOf(sha));
         assertEquals(sha, opened.entry().newest().bmkSha256());
         assertFalse(Files.exists(Path.of(upload.split(" ")[4])), "the written file is not left behind");
+        // a bot another bot calls is resolved from JitPack, which builds it only with BotMaker's build script
+        assertEquals(Map.of(), JitpackFiles.stale(dir), "the tag carries this botmaker's JitPack build");
+        assertTrue(commands.indexOf("git commit -qm Build on JitPack with BotMaker's build script -- "
+                + String.join(" ", JitpackFiles.PATHS)) < commands.indexOf("git tag v0.1.0"), commands.toString());
 
         // a folder past the tag lists the release without one
         facts.assets.clear();

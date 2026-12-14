@@ -14,7 +14,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The files a plugin builds on JitPack with (2026-10-27): its {@code jitpack.yml} and BotMaker's own
+ * The files a plugin, or a bot another bot calls (2026-12-14), builds on JitPack with (2026-10-27): its
+ * {@code jitpack.yml} and BotMaker's own
  * {@code .jitpack/build.sh} with its {@code statx.c}, as this jar bundles them. The script is this module's
  * {@code .jitpack} copy of the umbrella's {@code tools/jitpack/build.sh}, put in the jar at its build like the
  * archetype's template zip; the {@code jitpack.yml} is the one a plugin needs, which runs it.

@@ -5,6 +5,14 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Fixed
+
+- **A published bot builds on JitPack, so another bot can call its release.** `bot publish` now writes and commits
+  `jitpack.yml` and `.jitpack/build.sh` for a bot as it does for a plugin; without them JitPack built a bot on its
+  default JDK, failed `release 25`, and linking a bot's release answered "nobody serves". The `.bmk` holds neither.
+
 ## [0.16.1] — 2026-12-14
 
 ### Fixed
