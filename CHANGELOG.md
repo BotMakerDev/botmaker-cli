@@ -5,6 +5,14 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Fixed
+
+- **The catalog accepts a bot whose `.bmk` packs a jar from Google's Maven.** SDK 1.14.0 brings `apksig`, which only
+  Google's Maven serves, so every bot on it was refused ("not the jar JitPack serves, nor one Maven Central
+  serves"). A packed jar now passes when JitPack or Google's Maven serves those very bytes (`Central.google()`).
+
 ## [0.16.0] — 2026-12-14
 
 ### Changed

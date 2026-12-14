@@ -97,6 +97,19 @@ class BotChecksTest {
                 facts), IMAGEIO_JAR + " is not the jar JitPack serves");
     }
 
+    /** A packed jar JitPack does not serve passes when Google's Maven serves those very bytes (apksig). */
+    @Test
+    void aPackedJarGoogleMavenServesPasses() throws IOException {
+        Bot bot = bot();
+        facts.assets.put(REPO + "@v1.2.0/" + bot.name, bot.sha);
+        facts.hashes.put("com.github.BotMakerDev:botmaker-sdk:jar:v2.1.0", "0".repeat(64));
+        assertRefused(BotChecks.checkBmk(bot.folder, REPO, bot.pinned(bot.sha), PATH, bot.jars, Optional.empty(),
+                facts), SDK_JAR + " is not the jar JitPack serves");
+        facts.google.add(SDK_JAR);
+        assertEquals(List.of(), BotChecks.checkBmk(bot.folder, REPO, bot.pinned(bot.sha), PATH, bot.jars,
+                Optional.empty(), facts));
+    }
+
     @Test
     void bmkDiffers() throws IOException {
         Bot bot = bot();

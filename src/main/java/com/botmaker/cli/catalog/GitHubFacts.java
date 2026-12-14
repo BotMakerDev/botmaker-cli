@@ -129,6 +129,11 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
         return Central.maven();
     }
 
+    @Override
+    public Central google() {
+        return Central.google();
+    }
+
     /** Downloaded from the release's own link and hashed; a failure other than a 404 stops the run. */
     @Override
     public Optional<String> releaseAssetSha256(String repo, String tag, String name) {

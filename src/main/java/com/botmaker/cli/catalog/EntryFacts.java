@@ -119,4 +119,10 @@ public interface EntryFacts {
 
     /** Maven Central, which decides the jars a bot's {@code .bmk} lists rather than packs; one per check. */
     Central central();
+
+    /**
+     * Google's Maven, the only source of some Android jars a bot's SDK brings ({@code apksig}): a jar a {@code .bmk}
+     * packs passes when Google serves it byte for byte, as when JitPack does.
+     */
+    Central google();
 }

@@ -109,7 +109,8 @@ public final class BotChecks {
      * written again with {@code jars} ({@link BotExport}) gives the same sha256 as the file GitHub serves, and both
      * are the entry's {@code bmkSha256}. A catalog plugin among the jars must be the jar its own release pins; a jar
      * Maven Central serves with the same bytes is listed and fetched from there, and every other jar, which the file
-     * packs, must be the one JitPack serves (2026-10-25: by Central's checksum, not by groupId).
+     * packs, must be the one JitPack or Google's Maven serves (2026-10-25: by Central's checksum, not by groupId;
+     * Google's Maven 2026-12-14, for the SDK's {@code apksig}).
      *
      * @param clone a checkout of the commit no build ran in
      */
@@ -117,6 +118,7 @@ public final class BotChecks {
                                   List<BotFile.Jar> jars, Optional<Catalog> catalog, EntryFacts facts)
             throws IOException {
         Central central = facts.central();
+        Central google = facts.google();
         for (BotFile.Jar jar : jars) {
             byte[] bytes = Files.readAllBytes(jar.file());
             String sha = BotFiles.sha256(jar.file());
@@ -125,15 +127,18 @@ public final class BotChecks {
                 return List.of(Finding.error(path, jar.coordinate() + " is not the jar the catalog pins for that"
                         + " plugin release."));
             }
-            // A jar the .bmk packs is the one JitPack serves, whatever the build put in its repository.
-            if (!central.serves(new BotJson.Lib(null, jar.coordinate(), sha), bytes)) {
+            // A jar the .bmk packs is the one JitPack or Google's Maven serves, whatever the build put in its
+            // repository.
+            BotJson.Lib lib = new BotJson.Lib(null, jar.coordinate(), sha);
+            if (!central.serves(lib, bytes) && !google.serves(lib, bytes)) {
                 String[] parts = jar.coordinate().split(":");
                 Optional<String> served = parts.length == 3 ? facts.jitpackSha256(parts[0] + ":" + parts[1],
                         parts[2], EntryFacts.Artifact.JAR) : Optional.empty();
                 if (!served.equals(Optional.of(sha))) {
                     return List.of(Finding.error(path, jar.coordinate() + " is not the jar JitPack serves"
                             + (parts.length == 3 ? "" : " (a jar with a classifier cannot be checked)")
-                            + ", nor one Maven Central serves: a bot runs only with jars from either."));
+                            + ", nor one Maven Central or Google's Maven serves: a bot runs only with jars from"
+                            + " those."));
                 }
             }
         }

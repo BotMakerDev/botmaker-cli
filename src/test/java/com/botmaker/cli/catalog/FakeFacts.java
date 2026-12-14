@@ -40,6 +40,14 @@ public final class FakeFacts implements EntryFacts, PomFacts.Source {
         return (lib, bytes) -> central.contains(lib.coordinate());
     }
 
+    /** The coordinates Google's Maven serves, each as the very bytes asked about. */
+    public final Set<String> google = new HashSet<>();
+
+    @Override
+    public Central google() {
+        return (lib, bytes) -> google.contains(lib.coordinate());
+    }
+
     /** The pom of {@code slug} at {@code tag}'s commit. */
     FakeFacts pom(String slug, String tag, String xml) {
         poms.put(slug + "@" + commitOf(tag), xml);
