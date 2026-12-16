@@ -31,21 +31,29 @@ import java.util.List;
  *                  <p><b>It exists because a plugin may depend on a plugin</b> (the SDK on
  *                  {@code botmaker-plugin-basics}): resolving the SDK puts two plugins on one classpath, and the
  *                  second one belongs to its own entry.
+ * @param last      the plugin's release before this one, which {@link Check#REMOVALS} compares it with
+ *                  (2026-12-16)
  */
-public record PluginSubject(List<Path> classpath, Path pom, PluginCoordinate entry) {
+public record PluginSubject(List<Path> classpath, Path pom, PluginCoordinate entry, LastRelease last) {
 
     public PluginSubject {
         classpath = List.copyOf(classpath);
+        if (last == null) last = LastRelease.unknown("nothing looked for the last release");
     }
 
     /** A local run: nothing says which plugin is the author's, so every one found is judged. */
     public static PluginSubject local(List<Path> classpath, Path pom) {
-        return new PluginSubject(classpath, pom, null);
+        return new PluginSubject(classpath, pom, null, null);
     }
 
     /** The same subject, told which plugin the submission is about. */
     public PluginSubject about(PluginCoordinate coordinate) {
-        return new PluginSubject(classpath, pom, coordinate);
+        return new PluginSubject(classpath, pom, coordinate, last);
+    }
+
+    /** The same subject, told the plugin's last release. */
+    public PluginSubject after(LastRelease release) {
+        return new PluginSubject(classpath, pom, entry, release);
     }
 
     /**

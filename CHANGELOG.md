@@ -7,8 +7,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `botmaker plugin validate` compares the build with the plugin's last release (the newest tag older than the version
+  checked) in a new `removals` check, and refuses a release that removes an element that release did not deprecate for
+  removal with a `@Migrate` rule, a body that is one, or `@Migrate.Dropped` (2026-12-16). To remove one outright, list
+  it in the pom's `<botmaker.removed>` (type names, or `a.b.*` for a package); a listed name that removes nothing is a
+  warning. Both jars are read by ClassGraph, never loaded.
+
 ### Changed
 
+- **`plugin validate`'s `migrations` check refuses** an element deprecated for removal with no rule, no body that is one
+  and no mark; it warned until now (2026-12-16). Only what a bot can name counts: the plugin class's own package and
+  `internal` packages are left out. A type no value is ever of is covered by its static members.
 - `botmaker plugin validate` no longer asks for a `@Migrate` rule on an element deprecated for removal whose own body
   already says what replaces it (2026-12-16). When the body cannot serve, the warning says why and gives the rule's
   signature to paste.

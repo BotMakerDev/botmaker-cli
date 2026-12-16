@@ -9,6 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
+import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -389,17 +390,62 @@ class PluginValidatorTest {
         assertEquals(Status.PASS, migrations.status(), migrations::toString);
     }
 
+    /** Found only when the next release deletes it would be too late (2026-12-16). */
     @Test
-    void an_element_deprecated_for_removal_with_no_rule_is_warned_and_passes(@TempDir Path dir) throws IOException {
-        List<CheckResult> results = PluginValidator.validate(subject(dir, GOOD_POM, GOOD_PLUGIN, DEPRECATING_API));
+    void an_element_deprecated_for_removal_with_no_rule_fails(@TempDir Path dir) throws IOException {
+        List<CheckResult> results = PluginValidator.validate(apart(dir, DEPRECATING_API));
         CheckResult migrations = result(results, Check.MIGRATIONS);
-        assertEquals(Status.WARN, migrations.status(), migrations::toString);
+        assertEquals(Status.FAIL, migrations.status(), migrations::toString);
         assertEquals(4, migrations.detail().size(), migrations.detail()::toString);
         assertTrue(migrations.detail().stream().anyMatch(line -> line.startsWith("p.Api#old(String) is deprecated"
                 + " for removal with no @Migrate rule, and its own body cannot stand for one: it names said, which is"
                 + " not public. Write @Migrate(value=Api.class) static String old(String who){ }")
                 && line.contains("@Migrate.Dropped(\"why\")")), migrations.detail()::toString);
-        assertTrue(PluginValidator.passed(results), "a warning is never a failure");
+    }
+
+    /** The plugin's own half is no bot's to name: nothing there owes a rule. */
+    @Test
+    void an_element_of_the_plugins_own_package_owes_no_rule(@TempDir Path dir) throws IOException {
+        CheckResult migrations = result(PluginValidator.validate(subject(dir, GOOD_POM, GOOD_PLUGIN, DEPRECATING_API)),
+                Check.MIGRATIONS);
+        assertEquals(Status.PASS, migrations.status(), migrations::toString);
+        assertEquals("nothing is deprecated for removal", migrations.detail().getFirst());
+    }
+
+    /** A type no value is ever of is covered by its static members: {@code TextButton.of} is all a bot wrote of it. */
+    @Test
+    void a_type_of_static_members_each_covered_needs_no_rule(@TempDir Path dir) throws IOException {
+        String holder = """
+                package p;
+                @Deprecated(forRemoval = true)
+                public final class Old {
+                    private Old() { }
+                    public static String of(String who) { return Api.greet(who); }
+                }
+                """;
+        CheckResult migrations = result(PluginValidator.validate(apart(dir, GOOD_API, holder)), Check.MIGRATIONS);
+        assertEquals(Status.PASS, migrations.status(), migrations::toString);
+        String made = holder.replace("public static String of", "public static Old made() { return null; }\n"
+                + "    public static String of");
+        CheckResult open = result(PluginValidator.validate(apart(dir.resolve("made"), GOOD_API, made)),
+                Check.MIGRATIONS);
+        assertEquals(Status.FAIL, open.status(), open::toString);
+        assertTrue(open.detail().getFirst().startsWith("p.Old is deprecated for removal"), open::toString);
+
+        // A value of it made elsewhere has methods a bot calls; a type of nothing visible covers nothing.
+        String instance = holder.replace("public static String of", "public String said() { return \"\"; }\n"
+                + "    public static String of");
+        CheckResult held = result(PluginValidator.validate(apart(dir.resolve("held"), GOOD_API, instance)),
+                Check.MIGRATIONS);
+        assertEquals(Status.FAIL, held.status(), held::toString);
+        String empty = """
+                package p;
+                @Deprecated(forRemoval = true)
+                public final class Old { private Old() { } }
+                """;
+        CheckResult bare = result(PluginValidator.validate(apart(dir.resolve("empty"), GOOD_API, empty)),
+                Check.MIGRATIONS);
+        assertEquals(Status.FAIL, bare.status(), bare::toString);
     }
 
     /** An element whose body a bot can hold needs no rule repeating it (2026-12-16). */
@@ -416,7 +462,7 @@ class PluginValidatorTest {
                     @Deprecated(forRemoval = true) public Api called(String... names) { return named(names); }
                     @Deprecated(forRemoval = true) public static final String CALLED = NAME;
                 """);
-        CheckResult migrations = result(PluginValidator.validate(subject(dir, GOOD_POM, GOOD_PLUGIN, api)),
+        CheckResult migrations = result(PluginValidator.validate(apart(dir, api)),
                 Check.MIGRATIONS);
         assertEquals(Status.PASS, migrations.status(), migrations::toString);
         assertTrue(migrations.detail().getFirst().startsWith("4 element(s)"), migrations.detail()::toString);
@@ -425,7 +471,7 @@ class PluginValidatorTest {
     @Test
     void a_rule_for_each_deprecated_element_passes(@TempDir Path dir) throws IOException {
         CheckResult migrations = result(PluginValidator.validate(
-                subject(dir, GOOD_POM, GOOD_PLUGIN, DEPRECATING_API, ALL_RULES)), Check.MIGRATIONS);
+                apart(dir, DEPRECATING_API, ALL_RULES)), Check.MIGRATIONS);
         assertEquals(Status.PASS, migrations.status(), migrations::toString);
     }
 
@@ -437,7 +483,7 @@ class PluginValidatorTest {
         String rules = ALL_RULES.replace("@Migrate(Api.class) static String old(String who) { return Api.greet(who); }",
                 "");
         CheckResult migrations = result(PluginValidator.validate(
-                subject(dir, GOOD_POM, GOOD_PLUGIN, dropped, rules)), Check.MIGRATIONS);
+                apart(dir, dropped, rules)), Check.MIGRATIONS);
         assertEquals(Status.PASS, migrations.status(), migrations::toString);
     }
 
@@ -458,21 +504,153 @@ class PluginValidatorTest {
                     @Migrate(value = Api.Inner.class, kind = Migrate.Kind.CONSTRUCTOR) static Object inner(String name) { return name; }
                 }
                 """;
-        CheckResult migrations = result(PluginValidator.validate(subject(dir, GOOD_POM, GOOD_PLUGIN, api, rules)),
+        CheckResult migrations = result(PluginValidator.validate(apart(dir, api, rules)),
                 Check.MIGRATIONS);
         assertEquals(Status.PASS, migrations.status(), migrations::toString);
         assertTrue(migrations.detail().getFirst().startsWith("2 element(s)"), migrations.detail()::toString);
     }
 
     @Test
-    void a_rule_for_another_overload_leaves_the_element_warned(@TempDir Path dir) throws IOException {
+    void a_rule_for_another_overload_leaves_the_element_open(@TempDir Path dir) throws IOException {
         String rules = ALL_RULES.replace("static String old(String who)", "static String old(int who)")
                 .replace("return Api.greet(who);", "return \"\";");
         CheckResult migrations = result(PluginValidator.validate(
-                subject(dir, GOOD_POM, GOOD_PLUGIN, DEPRECATING_API, rules)), Check.MIGRATIONS);
-        assertEquals(Status.WARN, migrations.status(), migrations::toString);
+                apart(dir, DEPRECATING_API, rules)), Check.MIGRATIONS);
+        assertEquals(Status.FAIL, migrations.status(), migrations::toString);
         assertEquals(1, migrations.detail().size(), migrations.detail()::toString);
         assertTrue(migrations.detail().getFirst().startsWith("p.Api#old(String)"), migrations.detail()::toString);
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // removals
+    // ------------------------------------------------------------------------------------------------
+
+    /** {@link #GOOD_API} as the last release had it, with {@code extra} in its class. */
+    private static String lastApi(String extra) {
+        return GOOD_API.replace("public final class Api {", "public final class Api {\n" + extra);
+    }
+
+    /** This build ({@link #GOOD_API} and {@code now}) after a last release compiled from {@code before}. */
+    private static PluginSubject released(Path dir, String pom, List<String> before, String... now)
+            throws IOException {
+        Path old = dir.resolve("old");
+        Path classes = compile(old, before.toArray(String[]::new));
+        List<String> sources = new ArrayList<>(List.of(GOOD_API));
+        sources.addAll(List.of(now));
+        return apartWith(dir.resolve("new"), pom, sources.toArray(String[]::new))
+                .after(LastRelease.of("v0.1.0", classes, old.resolve("src")));
+    }
+
+    @Test
+    void a_first_release_passes_and_an_unknown_last_release_is_a_skip(@TempDir Path dir) throws IOException {
+        PluginSubject subject = apart(dir, GOOD_API);
+        assertEquals(Status.SKIP, result(PluginValidator.validate(subject), Check.REMOVALS).status());
+        CheckResult first = result(PluginValidator.validate(subject.after(LastRelease.none())), Check.REMOVALS);
+        assertEquals(Status.PASS, first.status(), first::toString);
+    }
+
+    @Test
+    void an_element_gone_that_the_last_release_did_not_deprecate_fails(@TempDir Path dir) throws IOException {
+        CheckResult removals = result(PluginValidator.validate(released(dir, GOOD_POM,
+                List.of(lastApi("public static String gone(String who) { return who; }")))), Check.REMOVALS);
+        assertEquals(Status.FAIL, removals.status(), removals::toString);
+        assertEquals(1, removals.detail().size(), removals::toString);
+        assertTrue(removals.detail().getFirst().startsWith("p.Api#gone(String) is gone, and v0.1.0 did not"
+                + " deprecate it for removal"), removals::toString);
+    }
+
+    @Test
+    void an_element_gone_after_its_deprecation_needs_that_release_to_say_what_replaces_it(@TempDir Path dir)
+            throws IOException {
+        String deprecated = lastApi("private static String said(String who) { return who; }\n"
+                + "@Deprecated(forRemoval = true) public static String gone(String who) { return said(who); }");
+        // In the plugin's own half, as the SDK keeps its rules: a public class of p would be gone itself.
+        String rule = """
+                package p.plugin;
+                import com.botmaker.plugin.api.meta.Migrate;
+                import p.Api;
+                public final class Migrations {
+                    @Migrate(Api.class) static String gone(String who) { return Api.greet(who); }
+                }
+                """;
+        CheckResult ruled = result(PluginValidator.validate(released(dir.resolve("a"), GOOD_POM,
+                List.of(deprecated, rule))), Check.REMOVALS);
+        assertEquals(Status.PASS, ruled.status(), ruled::toString);
+
+        PluginSubject open = released(dir.resolve("b"), GOOD_POM, List.of(deprecated));
+        CheckResult bare = result(PluginValidator.validate(open), Check.REMOVALS);
+        assertEquals(Status.FAIL, bare.status(), bare::toString);
+        assertTrue(bare.detail().getFirst().startsWith("p.Api#gone(String) is gone, and v0.1.0 deprecated it with"
+                + " no @Migrate rule"), bare::toString);
+
+        LastRelease unpublished = LastRelease.of("v0.1.0", open.last().classes(), null);
+        CheckResult unread = result(PluginValidator.validate(open.after(unpublished)), Check.REMOVALS);
+        assertEquals(Status.WARN, unread.status(), unread::toString);
+        assertTrue(unread.detail().getFirst().contains("sources jar could not be had"), unread::toString);
+    }
+
+    @Test
+    void a_type_listed_as_removed_passes_and_a_listing_that_removes_nothing_warns(@TempDir Path dir)
+            throws IOException {
+        String gone = """
+                package p;
+                public final class Gone { public static int one() { return 1; } }
+                """;
+        String listing = GOOD_POM.replace("<dependencies>",
+                "<properties><botmaker.removed>p.Gone</botmaker.removed></properties><dependencies>");
+        CheckResult listed = result(PluginValidator.validate(released(dir.resolve("a"), listing,
+                List.of(GOOD_API, gone))), Check.REMOVALS);
+        assertEquals(Status.PASS, listed.status(), listed::toString);
+
+        CheckResult stale = result(PluginValidator.validate(released(dir.resolve("b"),
+                listing.replace("p.Gone<", "p.Gone, p.never.*<"), List.of(GOOD_API, gone))), Check.REMOVALS);
+        assertEquals(Status.WARN, stale.status(), stale::toString);
+        assertEquals(List.of("<botmaker.removed> names p.never.*, which removes nothing since v0.1.0: take it out"),
+                stale.detail());
+
+        CheckResult unlisted = result(PluginValidator.validate(released(dir.resolve("c"), GOOD_POM,
+                List.of(GOOD_API, gone))), Check.REMOVALS);
+        assertEquals(Status.FAIL, unlisted.status(), unlisted::toString);
+        assertEquals(1, unlisted.detail().size(), "a type gone is said once, not for each member: " + unlisted);
+    }
+
+    @Test
+    void a_member_moved_to_a_supertype_or_retyped_is_not_gone(@TempDir Path dir) throws IOException {
+        String before = lastApi("public String name() { return \"\"; }\npublic static int count() { return 0; }");
+        String base = """
+                package p;
+                public abstract class Base { public String name() { return ""; } }
+                """;
+        String now = GOOD_API.replace("public final class Api {",
+                "public final class Api extends Base {\npublic static long count() { return 0; }");
+        PluginSubject subject = released(dir, GOOD_POM, List.of(before));
+        Path fresh = dir.resolve("now");
+        PluginSubject moved = apart(fresh, now, base).after(subject.last());
+        CheckResult removals = result(PluginValidator.validate(moved), Check.REMOVALS);
+        assertEquals(Status.PASS, removals.status(), removals::toString);
+
+        // The supertype in another jar of the classpath, as a plugin's base class from plugin-basics would be.
+        Path other = compile(dir.resolve("other"), base.replace("package p;", "package q;"));
+        String outside = now.replace("extends Base", "extends q.Base");
+        List<String> all = new ArrayList<>(List.of(PLUGIN_APART, outside));
+        Path classes = compileWith(dir.resolve("outside"), List.of(other), all.toArray(String[]::new));
+        List<Path> classpath = new ArrayList<>(declare(classes, "p.plugin.GoodPlugin"));
+        classpath.add(other);
+        Path pom = Files.writeString(dir.resolve("outside/pom.xml"), GOOD_POM);
+        CheckResult across = result(PluginValidator.validate(PluginSubject.local(classpath, pom)
+                .after(subject.last())), Check.REMOVALS);
+        assertEquals(Status.PASS, across.status(), across::toString);
+    }
+
+    /** A listing names a type gone: it cannot hide a member gone from a type that stays. */
+    @Test
+    void a_listed_type_that_stays_hides_none_of_its_members(@TempDir Path dir) throws IOException {
+        String listing = GOOD_POM.replace("<dependencies>",
+                "<properties><botmaker.removed>p.Api</botmaker.removed></properties><dependencies>");
+        CheckResult removals = result(PluginValidator.validate(released(dir, listing,
+                List.of(lastApi("public static String gone(String who) { return who; }")))), Check.REMOVALS);
+        assertEquals(Status.FAIL, removals.status(), removals::toString);
+        assertTrue(removals.detail().getFirst().startsWith("p.Api#gone(String) is gone"), removals::toString);
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -1283,6 +1461,24 @@ class PluginValidatorTest {
         return PluginSubject.local(classpath, pomFile);
     }
 
+    /** {@link #GOOD_PLUGIN} moved to {@code p.plugin}, so that {@code p} is a package a bot names. */
+    private static final String PLUGIN_APART = GOOD_PLUGIN.replace("package p;", "package p.plugin;\nimport p.Api;");
+
+    /** {@code sources} beside {@link #PLUGIN_APART}, which the pom in its entry declares. */
+    private static PluginSubject apart(Path dir, String... sources) throws IOException {
+        return apartWith(dir, GOOD_POM, sources);
+    }
+
+    private static PluginSubject apartWith(Path dir, String pom, String... sources) throws IOException {
+        List<String> all = new ArrayList<>(List.of(PLUGIN_APART));
+        all.addAll(List.of(sources));
+        Path classes = compile(dir, all.toArray(String[]::new));
+        List<Path> classpath = declare(classes, "p.plugin.GoodPlugin");
+        Path pomFile = dir.resolve("pom.xml");
+        Files.writeString(pomFile, pom);
+        return PluginSubject.local(classpath, pomFile);
+    }
+
     private static PluginSubject subject(Path dir, String pom, String... sources) throws IOException {
         Path classes = compile(dir, sources.length == 0 ? new String[]{GOOD_PLUGIN, GOOD_API} : sources);
         List<Path> classpath = declare(classes, "p.GoodPlugin");
@@ -1299,19 +1495,26 @@ class PluginValidatorTest {
      * nobody is running.
      */
     private static Path compile(Path dir, String... sources) throws IOException {
+        return compileWith(dir, List.of(), sources);
+    }
+
+    /** {@link #compile}, with {@code more} on the classpath too: another jar a fixture's classes extend. */
+    private static Path compileWith(Path dir, List<Path> more, String... sources) throws IOException {
         JavaCompiler javac = ToolProvider.getSystemJavaCompiler();
         assumeTrue(javac != null, "no javac in this JRE");
         Path src = Files.createDirectories(dir.resolve("src/p"));
         List<String> files = new ArrayList<>();
         for (String source : sources) {
-            String name = source.replaceFirst("(?s).*public final class (\\w+).*", "$1");
+            String name = source.replaceFirst("(?s).*public (?:final|abstract) class (\\w+).*", "$1");
             Path file = src.resolve(name + ".java");
             Files.writeString(file, source);
             files.add(file.toString());
         }
         Path classes = Files.createDirectories(dir.resolve("classes"));
+        List<String> cp = new ArrayList<>(more.stream().map(Path::toString).toList());
+        cp.add(System.getProperty("java.class.path"));
         List<String> argv = new ArrayList<>(List.of(
-                "-cp", System.getProperty("java.class.path"), "-d", classes.toString()));
+                "-cp", String.join(File.pathSeparator, cp), "-d", classes.toString()));
         argv.addAll(files);
         // A failure, not an assumption: a fixture that stops compiling against the contract is this file
         // drifting from it, and skipping would report every check in it as green.

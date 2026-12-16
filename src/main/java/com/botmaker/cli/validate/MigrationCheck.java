@@ -3,6 +3,8 @@
 
 package com.botmaker.cli.validate;
 
+import com.botmaker.cli.validate.PluginApi.Element;
+import com.botmaker.cli.validate.PluginApi.Type;
 import com.botmaker.java.grammar.SourceParser;
 import com.botmaker.java.index.nav.OwnBody;
 import com.botmaker.java.parse.JavaLevel;
@@ -21,23 +23,11 @@ import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.SingleMemberAnnotation;
 import org.eclipse.jdt.core.dom.SingleVariableDeclaration;
 import org.eclipse.jdt.core.dom.StringLiteral;
-import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeLiteral;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.reflect.AnnotatedElement;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Executable;
-import java.lang.reflect.Field;
-import java.lang.reflect.GenericArrayType;
-import java.lang.reflect.Member;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
-import java.lang.reflect.TypeVariable;
-import java.net.MalformedURLException;
-import java.net.URL;
-import java.net.URLClassLoader;
+import java.lang.reflect.AccessFlag;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -47,46 +37,101 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.stream.Stream;
 
 /**
- * {@link Check#MIGRATIONS} (2026-11-01): each element of the plugin's own classes marked
+ * {@link Check#MIGRATIONS} (2026-11-01): each element a bot can name of the plugin's own classes marked
  * {@code @Deprecated(forRemoval = true)} has a {@code @Migrate} rule in the plugin's sources, a body of its own that
- * says what replaces it ({@link OwnBody}, 2026-12-16), or says {@link Migrate.Dropped} that nothing does. Only ever a
- * {@link Status#WARN}: a bot whose element is removed with none of them still gets Studio's default repair.
+ * says what replaces it ({@link OwnBody}, 2026-12-16), or says {@link Migrate.Dropped} that nothing does. A
+ * {@link Status#FAIL} since 2026-12-16: found only when the next release removes the element, it would be too late.
  *
  * <p>A rule is matched by what its own signature says, read without compiling: the owner's simple name, the
  * element's name and its parameters' simple erased types ({@code @Migrate.Self} left out). That is as much as the
- * sources say without a classpath, and a warning is all a near miss costs.
+ * sources say without a classpath.
  *
  * <p>The sources are the working copy's {@code src} beside the pom ({@code src/test} left out), else the
  * {@code -sources.jar} beside the plugin's jar; with neither, the check is a skip when anything is deprecated.
  */
 final class MigrationCheck {
 
-    private static final String DROPPED = Migrate.Dropped.class.getName();
-
     /** What a rule names: its kind, the owner's simple name, the element's name and simple parameter types. */
     record Named(Migrate.Kind kind, String owner, String name, List<String> params) {}
+
+    /**
+     * What says what replaces an element of one release: its rules, its marks and its elements' own bodies.
+     * {@link RemovalCheck} asks the last release's the same question this check asks the build's.
+     */
+    record Coverage(PluginApi api, Set<Named> rules, List<OwnBody> bodies) {
+
+        /**
+         * Whether a rule, {@link Migrate.Dropped} or its own body covers {@code element}, or covers a type deprecated
+         * for removal it is in. A rule names its owner by simple name, so two nested types of one name share their
+         * rules. A type nothing can make a value of, its constructors hidden and no member of it giving one, is
+         * covered when each static member a bot names is: {@code TextButton.of} is all a bot ever wrote of it.
+         */
+        boolean covered(Element element) {
+            if (direct(element)) return true;
+            for (Type around : api.around(element)) {
+                if (around.forRemoval() && covered(around.element())) return true;
+            }
+            return element.kind() == Migrate.Kind.TYPE && holder(element);
+        }
+
+        private boolean direct(Element element) {
+            if (element.dropped()) return true;
+            if (rules.contains(named(element))) return true;
+            return body(element).filter(OwnBody::serves).isPresent();
+        }
+
+        private boolean holder(Element element) {
+            Type type = api.type(element.owner()).orElse(null);
+            if (type == null || type.is(AccessFlag.INTERFACE)) return false;
+            String self = "L" + type.name().replace('.', '/') + ";";
+            List<Element> shown = type.members().stream().filter(Element::visible).toList();
+            // Only static members and none giving the type: no value of it, made here or elsewhere, has methods to lose.
+            if (shown.stream().anyMatch(m -> !m.isStatic() || m.type().equals(self))) return false;
+            return !shown.isEmpty() && shown.stream().allMatch(this::direct);
+        }
+
+        /** {@code element}'s own body, when its sources mark it for removal. */
+        Optional<OwnBody> body(Element element) {
+            return bodies.stream().filter(each -> declares(each, element)).findFirst();
+        }
+
+        private static Named named(Element element) {
+            String owner = PluginApi.simpleName(element.owner());
+            return switch (element.kind()) {
+                case TYPE -> new Named(Migrate.Kind.TYPE, owner, "", List.of());
+                case FIELD -> new Named(Migrate.Kind.FIELD, owner, element.name(), List.of());
+                case CONSTRUCTOR -> new Named(Migrate.Kind.CONSTRUCTOR, owner, "", element.params());
+                case METHOD -> new Named(Migrate.Kind.METHOD, owner, element.name(), element.params());
+            };
+        }
+
+        /** Whether {@code body} is {@code element}'s, by its kind, owner, name and erased parameter types. */
+        private static boolean declares(OwnBody body, Element element) {
+            if (body.kind() != element.kind() || !body.owner().equals(element.owner().replace('$', '.'))) return false;
+            List<String> types = body.self() ? body.types().subList(1, body.types().size()) : body.types();
+            return switch (element.kind()) {
+                case TYPE -> true;
+                case FIELD -> body.name().equals(element.name());
+                case METHOD -> body.name().equals(element.name()) && types.equals(element.erased());
+                case CONSTRUCTOR -> types.equals(element.erased());
+            };
+        }
+    }
 
     private MigrationCheck() {}
 
     static CheckResult run(PluginSubject subject) {
         Path own = subject.classpath().getFirst();
-        // Open while the answer is built: a Class read after its loader closed may still need to load another.
-        try (URLClassLoader loader = new URLClassLoader(urls(subject.classpath()),
-                MigrationCheck.class.getClassLoader())) {
-            return run(subject, own, loader);
-        } catch (IOException e) {
-            return CheckResult.skip(Check.MIGRATIONS, "cannot read " + own + ": " + e.getMessage());
-        }
-    }
-
-    private static CheckResult run(PluginSubject subject, Path own, ClassLoader loader) throws IOException {
-        List<AnnotatedElement> deprecated = deprecated(own, loader);
+        PluginApi api = PluginApi.read(own);
+        List<Element> deprecated = api.elements(bot(own)).stream().filter(Element::forRemoval).toList();
         if (deprecated.isEmpty()) return CheckResult.pass(Check.MIGRATIONS, "nothing is deprecated for removal");
         Map<String, String> sources;
         try {
@@ -98,174 +143,47 @@ final class MigrationCheck {
             return CheckResult.skip(Check.MIGRATIONS, deprecated.size() + " element(s) deprecated for removal, and no"
                     + " sources beside the pom or the jar to read their @Migrate rules from");
         }
-        Set<Named> rules = new HashSet<>();
-        for (String source : sources.values()) rules.addAll(rules(source));
-        List<OwnBody> bodies = bodies(subject, own, sources);
+        Coverage coverage = coverage(api, sources, own, subject.classpath().subList(1, subject.classpath().size()));
         List<String> open = new ArrayList<>();
-        for (AnnotatedElement element : deprecated) {
-            if (covered(element, rules)) continue;
-            OwnBody body = bodies.stream().filter(each -> declares(each, element)).findFirst().orElse(null);
-            if (body != null && body.serves()) continue;
-            open.add(display(element) + " is deprecated for removal with no @Migrate rule"
+        for (Element element : deprecated) {
+            if (coverage.covered(element)) continue;
+            OwnBody body = coverage.body(element).orElse(null);
+            open.add(element.display() + " is deprecated for removal with no @Migrate rule"
                     + (body == null ? ": write one" : ", and its own body cannot stand for one: " + body.problem()
                     + ". Write " + body.skeleton()) + " in the plugin, or mark it @Migrate.Dropped(\"why\") when"
-                    + " nothing replaces it");
+                    + " nothing replaces it. The release after this one may delete it only so");
         }
         if (open.isEmpty()) {
             return CheckResult.pass(Check.MIGRATIONS, deprecated.size() + " element(s) deprecated for removal, each"
                     + " with a rule or a body that is one, or dropped");
         }
-        return CheckResult.warn(Check.MIGRATIONS, open);
+        return CheckResult.fail(Check.MIGRATIONS, open);
     }
 
-    /** What each element marked for removal says by its own body; none when {@code own} is not one plugin. */
-    private static List<OwnBody> bodies(PluginSubject subject, Path own, Map<String, String> sources) {
+    /**
+     * Which types of {@code own} a bot may name, by its one plugin pom ({@link PluginPoms.PluginPom#nameable}): not
+     * the plugin's own half nor an {@code internal} package. With no such pom, only the second.
+     */
+    static Predicate<String> bot(Path own) {
         List<PluginPoms.PluginPom> poms = PluginPoms.read(own);
+        if (poms.size() == 1) return named -> poms.getFirst().nameable("", named);
+        return named -> !List.of(named.split("\\.")).contains("internal");
+    }
+
+    /** What covers the elements of {@code entry}, read from {@code sources} with {@code rest} as their classpath. */
+    static Coverage coverage(PluginApi api, Map<String, String> sources, Path entry, List<Path> rest) {
+        Set<Named> rules = new HashSet<>();
+        for (String source : sources.values()) rules.addAll(rules(source));
+        return new Coverage(api, rules, bodies(entry, sources, rest));
+    }
+
+    /** What each element marked for removal says by its own body; none when {@code entry} is not one plugin. */
+    private static List<OwnBody> bodies(Path entry, Map<String, String> sources, List<Path> rest) {
+        List<PluginPoms.PluginPom> poms = PluginPoms.read(entry);
         if (poms.size() != 1) return List.of();
-        return OwnBody.read(sources, subject.classpath().stream().map(Path::toString).toList(),
-                poms.getFirst()::nameable);
-    }
-
-    /** Whether {@code body} is {@code element}'s, by its owner, name and erased parameter types. */
-    private static boolean declares(OwnBody body, AnnotatedElement element) {
-        Class<?> owner = element instanceof Class<?> type ? type : ((Member) element).getDeclaringClass();
-        if (!body.owner().equals(owner.getCanonicalName())) return false;
-        List<String> types = body.self() ? body.types().subList(1, body.types().size()) : body.types();
-        return switch (element) {
-            case Class<?> _ -> body.kind() == Migrate.Kind.TYPE;
-            case Field field -> body.kind() == Migrate.Kind.FIELD && body.name().equals(field.getName());
-            case Method method -> body.kind() == Migrate.Kind.METHOD && body.name().equals(method.getName())
-                    && types.equals(erased(method.getParameterTypes()));
-            case Constructor<?> constructor -> {
-                List<String> raw = erased(constructor.getParameterTypes());
-                boolean inner = owner.isMemberClass() && !Modifier.isStatic(owner.getModifiers());
-                yield body.kind() == Migrate.Kind.CONSTRUCTOR
-                        && types.equals(inner ? raw.subList(1, raw.size()) : raw);
-            }
-            default -> false;
-        };
-    }
-
-    private static List<String> erased(Class<?>[] types) {
-        return Stream.of(types).map(Class::getCanonicalName).toList();
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // the deprecated elements, by reflection
-    // ---------------------------------------------------------------------------------------------
-
-    /**
-     * Every type, constructor, method and field of {@code entry} a bot in another package can name — public, or a
-     * protected member — deprecated for removal.
-     */
-    static List<AnnotatedElement> deprecated(Path entry, ClassLoader loader) throws IOException {
-        List<AnnotatedElement> found = new ArrayList<>();
-        for (String name : classNames(entry)) {
-            try {
-                Class<?> type = Class.forName(name, false, loader);
-                if (type.isAnonymousClass() || type.isLocalClass() || type.isSynthetic()
-                        || !Modifier.isPublic(type.getModifiers())) {
-                    continue;
-                }
-                if (forRemoval(type)) found.add(type);
-                List<Member> members = new ArrayList<>();
-                Collections.addAll(members, type.getDeclaredConstructors());
-                Collections.addAll(members, type.getDeclaredMethods());
-                Collections.addAll(members, type.getDeclaredFields());
-                for (Member member : members) {
-                    int modifiers = member.getModifiers();
-                    if (member.isSynthetic() || !Modifier.isPublic(modifiers) && !Modifier.isProtected(modifiers)) {
-                        continue;
-                    }
-                    if (forRemoval((AnnotatedElement) member)) found.add((AnnotatedElement) member);
-                }
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
-                // A class this cannot load, or whose annotations name what is not there, is LOADS's to report.
-            }
-        }
-        return found;
-    }
-
-    private static boolean forRemoval(AnnotatedElement element) {
-        Deprecated mark = element.getAnnotation(Deprecated.class);
-        return mark != null && mark.forRemoval();
-    }
-
-    private static boolean dropped(AnnotatedElement element) {
-        for (java.lang.annotation.Annotation mark : element.getAnnotations()) {
-            if (mark.annotationType().getName().equals(DROPPED)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Whether a rule or {@link Migrate.Dropped} covers {@code element}, or covers a type it is in. A rule names its
-     * owner by simple name, so two nested types of one name share their rules.
-     */
-    static boolean covered(AnnotatedElement element, Set<Named> rules) {
-        if (dropped(element)) return true;
-        Class<?> outer = element instanceof Class<?> type ? type.getEnclosingClass()
-                : ((Member) element).getDeclaringClass();
-        for (Class<?> around = outer; around != null; around = around.getEnclosingClass()) {
-            if (forRemoval(around) && covered(around, rules)) return true;
-        }
-        if (element instanceof Class<?> type) {
-            return rules.stream().anyMatch(r -> r.kind() == Migrate.Kind.TYPE && r.owner().equals(type.getSimpleName()));
-        }
-        Member member = (Member) element;
-        Class<?> owner = member.getDeclaringClass();
-        Named wanted = switch (member) {
-            case Constructor<?> constructor -> new Named(Migrate.Kind.CONSTRUCTOR, owner.getSimpleName(), "",
-                    params(constructor));
-            case Method method -> new Named(Migrate.Kind.METHOD, owner.getSimpleName(), method.getName(),
-                    params(method));
-            case Field field -> new Named(Migrate.Kind.FIELD, owner.getSimpleName(), field.getName(), List.of());
-            default -> null;
-        };
-        return wanted != null && rules.contains(wanted);
-    }
-
-    /**
-     * The parameters as a rule's source writes them: a type variable by its name ({@code T}, not its erasure), a
-     * generic type by its raw class. An inner class's constructor leaves out the enclosing instance javac adds.
-     */
-    private static List<String> params(Executable executable) {
-        java.lang.reflect.Type[] generic = executable.getGenericParameterTypes();
-        Class<?>[] raw = executable.getParameterTypes();
-        List<String> out = new ArrayList<>();
-        for (int i = 0; i < raw.length; i++) {
-            // Without a Signature attribute the generic list is the raw one, enclosing instance and all.
-            out.add(simple(generic.length == raw.length ? generic[i] : raw[i]));
-        }
-        Class<?> owner = executable.getDeclaringClass();
-        if (executable instanceof Constructor<?> && owner.isMemberClass() && !Modifier.isStatic(owner.getModifiers())
-                && raw.length > 0 && raw[0] == owner.getEnclosingClass() && generic.length == raw.length) {
-            out.removeFirst();
-        }
-        return out;
-    }
-
-    // Qualified: JDT's Type and ParameterizedType are imported for the rules' side.
-    private static String simple(java.lang.reflect.Type type) {
-        return switch (type) {
-            case Class<?> plain -> plain.getSimpleName();
-            case TypeVariable<?> variable -> variable.getName();
-            case java.lang.reflect.ParameterizedType parameterized -> simple(parameterized.getRawType());
-            case GenericArrayType array -> simple(array.getGenericComponentType()) + "[]";
-            default -> type.getTypeName();
-        };
-    }
-
-    private static String display(AnnotatedElement element) {
-        return switch (element) {
-            case Class<?> type -> type.getName();
-            case Constructor<?> constructor -> "new " + constructor.getDeclaringClass().getName() + "("
-                    + String.join(", ", params(constructor)) + ")";
-            case Method method -> method.getDeclaringClass().getName() + "#" + method.getName() + "("
-                    + String.join(", ", params(method)) + ")";
-            case Field field -> field.getDeclaringClass().getName() + "#" + field.getName();
-            default -> element.toString();
-        };
+        List<String> classpath = new ArrayList<>(List.of(entry.toString()));
+        rest.forEach(path -> classpath.add(path.toString()));
+        return OwnBody.read(sources, classpath, poms.getFirst()::nameable);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -350,7 +268,7 @@ final class MigrationCheck {
     }
 
     /** {@code java.util.List<String>} → {@code List}, {@code a.Outer.Inner[]} → {@code Inner[]}. */
-    private static String simple(Type type) {
+    private static String simple(org.eclipse.jdt.core.dom.Type type) {
         return switch (type) {
             case ParameterizedType parameterized -> simple(parameterized.getType());
             case ArrayType array -> simple(array.getElementType()) + "[]".repeat(array.getDimensions());
@@ -393,7 +311,11 @@ final class MigrationCheck {
         String name = own.getFileName().toString();
         if (!name.endsWith(".jar")) return null;
         Path jar = own.resolveSibling(name.substring(0, name.length() - ".jar".length()) + "-sources.jar");
-        if (!Files.isRegularFile(jar)) return null;
+        return Files.isRegularFile(jar) ? jarSources(jar) : null;
+    }
+
+    /** The text of every {@code .java} entry of a sources jar, by its entry name. */
+    static Map<String, String> jarSources(Path jar) throws IOException {
         Map<String, String> texts = new LinkedHashMap<>();
         try (JarFile file = new JarFile(jar.toFile())) {
             for (JarEntry entry : Collections.list(file.entries())) {
@@ -404,36 +326,5 @@ final class MigrationCheck {
             }
         }
         return texts;
-    }
-
-    private static List<String> classNames(Path entry) throws IOException {
-        List<String> names = new ArrayList<>();
-        if (Files.isDirectory(entry)) {
-            try (Stream<Path> files = Files.walk(entry)) {
-                files.map(entry::relativize).map(Path::toString).filter(MigrationCheck::isClass)
-                        .forEach(file -> names.add(className(file.replace('\\', '/'))));
-            }
-            return names;
-        }
-        try (JarFile jar = new JarFile(entry.toFile())) {
-            for (JarEntry each : Collections.list(jar.entries())) {
-                if (isClass(each.getName())) names.add(className(each.getName()));
-            }
-        }
-        return names;
-    }
-
-    private static boolean isClass(String file) {
-        return file.endsWith(".class") && !file.endsWith("module-info.class") && !file.endsWith("package-info.class");
-    }
-
-    private static String className(String file) {
-        return file.substring(0, file.length() - ".class".length()).replace('/', '.');
-    }
-
-    private static URL[] urls(List<Path> classpath) throws MalformedURLException {
-        URL[] urls = new URL[classpath.size()];
-        for (int i = 0; i < urls.length; i++) urls[i] = classpath.get(i).toUri().toURL();
-        return urls;
     }
 }

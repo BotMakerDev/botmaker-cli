@@ -101,6 +101,14 @@
             <version>${botmaker.java.version}</version>
         </dependency>
 
+        <!-- ClassGraph: what a plugin's jar and its last release's declare, read without loading them
+             (validate's removals and migrations, 2026-12-16); the version botmaker-core reads library jars with. -->
+        <dependency>
+            <groupId>io.github.classgraph</groupId>
+            <artifactId>classgraph</artifactId>
+            <version>6.0.0</version>
+        </dependency>
+
         <!--
           The contract, at COMPILE scope, and the difference from botmaker-plugin-host's `provided` is not an
           oversight. This module is a HOST: the parent-first arm of the loader resolves

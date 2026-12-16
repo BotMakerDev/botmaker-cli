@@ -3,13 +3,19 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.project.Poms;
+import com.botmaker.cli.validate.LastRelease;
 import com.botmaker.cli.validate.PluginSubject;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Turning "this directory" or "this coordinate" into the resolved facts {@code PluginValidator} needs.
@@ -67,7 +73,101 @@ public final class Subjects {
         List<Path> classpath = new ArrayList<>();
         classpath.add(classes);
         classpath.addAll(runtimeClasspath(dir, pom));
-        return PluginSubject.local(classpath, pom);
+        Poms.Dependency self = Poms.coordinate(pom);
+        Optional<List<String>> tags = Shell.capture(dir, "git", "tag", "--merged", "HEAD")
+                .map(out -> out.lines().map(String::strip).filter(t -> !t.isEmpty()).toList());
+        boolean shallow = Shell.capture(dir, "git", "rev-parse", "--is-shallow-repository")
+                .map(out -> out.strip().equals("true")).orElse(false);
+        LastRelease last = tags.isEmpty()
+                ? LastRelease.unknown(dir.toAbsolutePath() + " is not a git working copy, and its newest tag is its"
+                        + " last release")
+                : tags.get().isEmpty() && shallow
+                ? LastRelease.unknown(dir.toAbsolutePath() + " is a shallow clone with no tags: fetch them"
+                        + " (`git fetch --tags --unshallow`) to compare with the last release")
+                : lastRelease(self.groupId(), self.artifactId(), self.version(), tags.get());
+        return PluginSubject.local(classpath, pom).after(last);
+    }
+
+    /**
+     * Every tag of the GitHub repository a JitPack coordinate is built from, read by {@code git ls-remote}; empty when
+     * the groupId is not JitPack's {@code com.github.<owner>} or the repository did not answer.
+     */
+    private static Optional<List<String>> publishedTags(Path work, String groupId, String artifactId) {
+        if (!groupId.startsWith(JITPACK_GROUP)) return Optional.empty();
+        String url = "https://github.com/" + groupId.substring(JITPACK_GROUP.length()) + "/" + artifactId + ".git";
+        return Shell.capture(work, "git", "ls-remote", "--tags", "--refs", url).map(out -> out.lines()
+                .filter(line -> line.contains("refs/tags/"))
+                .map(line -> line.substring(line.indexOf("refs/tags/") + "refs/tags/".length()))
+                .toList());
+    }
+
+    private static final String JITPACK_GROUP = "com.github.";
+
+    /** {@code 1.2.3}, {@code v1.2.3}, {@code 1.2.3-SNAPSHOT}: the three numbers. */
+    private static final Pattern VERSION = Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)(-SNAPSHOT)?");
+
+    private LastRelease lastRelease(String groupId, String artifactId, String version,
+                                    Optional<List<String>> tags) throws IOException {
+        if (tags.isEmpty()) {
+            return LastRelease.unknown("no list of " + groupId + ":" + artifactId + "'s releases: it is not a JitPack"
+                    + " coordinate of a GitHub repository, or GitHub did not answer");
+        }
+        return lastRelease(groupId, artifactId, version, tags.get());
+    }
+
+    /**
+     * The newest of {@code tags} older than {@code version} (the newest of all when {@code version} is no
+     * {@code X.Y.Z}), its jar and sources jar fetched as any coordinate is, into a temporary folder deleted when this
+     * process ends. None when no tag is a version.
+     */
+    LastRelease lastRelease(String groupId, String artifactId, String version, List<String> tags)
+            throws IOException {
+        String last = previous(tags, version);
+        if (last == null) return LastRelease.none();
+        String coordinate = groupId + ":" + artifactId + ":" + last;
+        Path work = Files.createTempDirectory("botmaker-last");
+        work.toFile().deleteOnExit();
+        Files.writeString(work.resolve("pom.xml"), resolverPom(List.of()));
+        work.resolve("pom.xml").toFile().deleteOnExit();
+        console.step("Fetching " + coordinate + ", the last release…");
+        Path jar = fetched(work, coordinate, "jar", artifactId + "-" + last + ".jar");
+        if (jar == null) {
+            return LastRelease.unknown("could not fetch " + coordinate + ", the last release, to compare with");
+        }
+        return LastRelease.of(last, jar, fetched(work, coordinate, "jar:sources", artifactId + "-" + last
+                + "-sources.jar"));
+    }
+
+    private Path fetched(Path work, String coordinate, String kind, String file) throws IOException {
+        Mvn.Result copied = mvn.run(work, "-q", "dependency:copy", "-Dartifact=" + coordinate + ":" + kind,
+                "-DoutputDirectory=" + work);
+        Path out = work.resolve(file);
+        out.toFile().deleteOnExit();
+        return copied.ok() && Files.isRegularFile(out) ? out : null;
+    }
+
+    /** The newest of {@code tags} that is a version older than {@code version}, of all when it is none; else null. */
+    static String previous(List<String> tags, String version) {
+        int[] checked = numbers(version);
+        String last = null;
+        int[] best = null;
+        for (String tag : tags) {
+            int[] numbers = numbers(tag);
+            if (numbers == null || tag.endsWith("-SNAPSHOT")) continue;
+            if (checked != null && Arrays.compare(numbers, checked) >= 0) continue;
+            if (best == null || Arrays.compare(numbers, best) > 0) {
+                best = numbers;
+                last = tag;
+            }
+        }
+        return last;
+    }
+
+    private static int[] numbers(String version) {
+        Matcher matcher = version == null ? null : VERSION.matcher(version.strip());
+        if (matcher == null || !matcher.matches()) return null;
+        return new int[]{Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)),
+                Integer.parseInt(matcher.group(3))};
     }
 
     /**
@@ -125,7 +225,8 @@ public final class Subjects {
                     + "; the dependency-scope check will be skipped");
             published = null;
         }
-        return new PluginSubject(classpath, published, null);
+        return new PluginSubject(classpath, published, null,
+                lastRelease(parts[0], parts[1], parts[2], publishedTags(work, parts[0], parts[1])));
     }
 
 

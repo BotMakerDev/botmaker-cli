@@ -102,11 +102,17 @@ public enum Check {
     PLUGIN_FILES("plugin-files", "The plugin carries a changelog and an icon"),
 
     /**
-     * Each element of the plugin marked {@code @Deprecated(forRemoval = true)} has a {@code @Migrate} rule in its
-     * sources, or is marked {@code @Migrate.Dropped} (2026-11-01). Only ever a {@link Status#WARN}: Studio repairs a
-     * bot's uses of an element removed with neither by its default, with nothing from the plugin.
+     * Each element a bot can name of the plugin marked {@code @Deprecated(forRemoval = true)} has a {@code @Migrate}
+     * rule in its sources, a body that is one, or is marked {@code @Migrate.Dropped} (2026-11-01). A failure since
+     * 2026-12-16 ({@link MigrationCheck}): the release that deletes it would be too late to say.
      */
-    MIGRATIONS("migrations", "Every element deprecated for removal says what replaces it, or is dropped");
+    MIGRATIONS("migrations", "Every element deprecated for removal says what replaces it, or is dropped"),
+
+    /**
+     * Nothing a bot could name in the plugin's last release is gone unless that release announced it, or the pom's
+     * {@code botmaker.removed} lists it (2026-12-16, {@link RemovalCheck}).
+     */
+    REMOVALS("removals", "Nothing the last release offered is gone unannounced");
 
     private final String id;
     private final String title;
