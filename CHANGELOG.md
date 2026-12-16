@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `botmaker plugin migrate` (2026-12-16) builds the plugin and lists each element deprecated for removal or gone since
+  the last release, with how it stands: its own body, a rule, dropped, listed as removed, or open and why. On a terminal
+  it offers, for each open one, to write its `@Migrate` rule's signature into the plugin's `Migrations` class (made
+  beside the plugin class when missing), to mark it `@Migrate.Dropped`, or to put back a member removed too early from
+  the last release's sources jar, deprecated, undone when the plugin no longer compiles. With no terminal, or
+  `--list`, it only lists and exits 1 while one is open. The list is `validate.Owed`, the edits
+  `migrate.MigrationEdits`; neither prints, and the sources change through JDT trees.
+
 - `botmaker plugin validate` compares the build with the plugin's last release (the newest tag older than the version
   checked) in a new `removals` check, and refuses a release that removes an element that release did not deprecate for
   removal with a `@Migrate` rule, a body that is one, or `@Migrate.Dropped` (2026-12-16). To remove one outright, list

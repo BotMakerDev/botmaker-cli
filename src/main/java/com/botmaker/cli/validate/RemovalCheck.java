@@ -54,19 +54,7 @@ final class RemovalCheck {
         Predicate<String> bot = MigrationCheck.bot(own);
         PluginApi before = PluginApi.read(last.classes());
         PluginApi now = PluginApi.read(own);
-        Set<String> kept = new HashSet<>();
-        now.elements(bot).forEach(element -> kept.add(element.key()));
-        List<Element> gone = new ArrayList<>();
-        Set<String> goneTypes = new HashSet<>();
-        for (Element element : before.elements(bot)) {
-            if (kept.contains(element.key())) continue;
-            if (element.kind() == Migrate.Kind.TYPE) goneTypes.add(element.owner());
-            gone.add(element);
-        }
-        // A type gone is said once, not again for each of its members.
-        gone.removeIf(element -> element.kind() != Migrate.Kind.TYPE && goneTypes.contains(element.owner()));
-        Supertypes supertypes = new Supertypes(now, subject.classpath());
-        if (!gone.isEmpty()) gone.removeIf(supertypes::declare);
+        List<Element> gone = gone(before, now, bot, subject.classpath());
 
         Map<String, Boolean> listed = new LinkedHashMap<>();
         try {
@@ -122,8 +110,28 @@ final class RemovalCheck {
                 : gone.size() + " element(s) of " + last.version() + " gone, each announced or listed");
     }
 
+    /**
+     * What a bot could name in {@code before} that {@code now} lacks: a type gone said once, not again for each of its
+     * members, and a member a supertype of its owner still declares not gone.
+     */
+    static List<Element> gone(PluginApi before, PluginApi now, Predicate<String> bot, List<Path> classpath) {
+        Set<String> kept = new HashSet<>();
+        now.elements(bot).forEach(element -> kept.add(element.key()));
+        List<Element> gone = new ArrayList<>();
+        Set<String> goneTypes = new HashSet<>();
+        for (Element element : before.elements(bot)) {
+            if (kept.contains(element.key())) continue;
+            if (element.kind() == Migrate.Kind.TYPE) goneTypes.add(element.owner());
+            gone.add(element);
+        }
+        gone.removeIf(element -> element.kind() != Migrate.Kind.TYPE && goneTypes.contains(element.owner()));
+        Supertypes supertypes = new Supertypes(now, classpath);
+        if (!gone.isEmpty()) gone.removeIf(supertypes::declare);
+        return gone;
+    }
+
     /** Whether the last release marked {@code element} for removal, itself or a type it is in. */
-    private static boolean marked(Element element, PluginApi before) {
+    static boolean marked(Element element, PluginApi before) {
         return element.forRemoval() || before.around(element).stream().anyMatch(Type::forRemoval);
     }
 
@@ -131,7 +139,7 @@ final class RemovalCheck {
      * The entry of {@code names} that lists {@code element}, a type gone: itself, a type it is in, or a package it is
      * in. A member gone from a type that stays is never listed, so a listing cannot hide what it did not remove.
      */
-    private static String listing(Element element, Set<String> names) {
+    static String listing(Element element, Set<String> names) {
         if (element.kind() != Migrate.Kind.TYPE) return null;
         String owner = element.owner();
         for (String name : names) {
@@ -199,7 +207,7 @@ final class RemovalCheck {
     }
 
     /** The {@code .java} texts of a sources jar or directory. */
-    private static Map<String, String> sources(Path sources) throws IOException {
+    static Map<String, String> sources(Path sources) throws IOException {
         if (!Files.isDirectory(sources)) return MigrationCheck.jarSources(sources);
         Map<String, String> texts = new LinkedHashMap<>();
         try (Stream<Path> files = Files.walk(sources)) {

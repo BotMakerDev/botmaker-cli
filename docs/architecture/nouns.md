@@ -16,6 +16,14 @@ of every verb is worse to carry than one rename. Until 2026-11-30 `MovedCommand`
 `release`) as *hidden* aliases of one command that ran nothing, printed where the verb went and exited 2; it was
 deleted then, so they fail as picocli's `Unmatched argument: 'validate'`.
 
+**`plugin migrate` (2026-12-16) is `validate`'s two migration checks turned into work.** `validate` judges what a
+release owes its bots (`migrations`, `removals`); `migrate` lists the same elements whole (`validate.Owed`) and, on a
+terminal, settles each open one: a rule's signature written into the plugin's `Migrations` class, `@Migrate.Dropped`,
+or a member removed too early put back from the last release's sources jar, compiled and undone when it breaks the
+build (`migrate.MigrationEdits`). It came first as a command, the user's call, because a plugin's author works in an
+IDE and a rule's body is Java; a window over the same list may follow. The list and the edits print nothing, so that
+window could use them.
+
 `doctor` is the other new verb and belongs to neither noun. It reports Java, Maven (through
 `Mvn.executable`, so it names the Maven the other verbs will actually run), `gh`, `gh auth`,
 `$BOTMAKER_STUDIO` and the projects root. Nothing in it is a new capability — every verb already reports its

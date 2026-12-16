@@ -103,7 +103,7 @@ final class MigrationCheck {
             return bodies.stream().filter(each -> declares(each, element)).findFirst();
         }
 
-        private static Named named(Element element) {
+        static Named named(Element element) {
             String owner = PluginApi.simpleName(element.owner());
             return switch (element.kind()) {
                 case TYPE -> new Named(Migrate.Kind.TYPE, owner, "", List.of());
