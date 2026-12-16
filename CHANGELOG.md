@@ -5,6 +5,14 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Changed
+
+- `botmaker plugin validate` no longer asks for a `@Migrate` rule on an element deprecated for removal whose own body
+  already says what replaces it (2026-12-16). When the body cannot serve, the warning says why and gives the rule's
+  signature to paste.
+
 ## [0.16.2] — 2026-12-15
 
 ### Fixed

@@ -357,11 +357,15 @@ class PluginValidatorTest {
     // migrations
     // ------------------------------------------------------------------------------------------------
 
-    /** {@link #GOOD_API} with a static method, an instance method, a constructor and a field deprecated for removal. */
+    /**
+     * {@link #GOOD_API} with a static method, an instance method, a constructor and a field deprecated for removal,
+     * none with a body a bot could hold in its place.
+     */
     private static final String DEPRECATING_API = GOOD_API.replace("public final class Api {", """
             public final class Api {
-                @Deprecated(forRemoval = true) public static String old(String who) { return who; }
-                @Deprecated(forRemoval = true) public Api twice(int times, java.util.List<String> names) { return this; }
+                private static String said(String who) { return who; }
+                @Deprecated(forRemoval = true) public static String old(String who) { return said(who); }
+                @Deprecated(forRemoval = true) public Api twice(int times, java.util.List<String> names) { said("a"); return this; }
                 @Deprecated(forRemoval = true) public Api(String name) { }
                 public Api() { }
                 @Deprecated(forRemoval = true) public static final String NAME = "n";
@@ -392,9 +396,30 @@ class PluginValidatorTest {
         assertEquals(Status.WARN, migrations.status(), migrations::toString);
         assertEquals(4, migrations.detail().size(), migrations.detail()::toString);
         assertTrue(migrations.detail().stream().anyMatch(line -> line.startsWith("p.Api#old(String) is deprecated"
-                + " for removal with no @Migrate rule") && line.contains("@Migrate.Dropped(\"why\")")),
-                migrations.detail()::toString);
+                + " for removal with no @Migrate rule, and its own body cannot stand for one: it names said, which is"
+                + " not public. Write @Migrate(value=Api.class) static String old(String who){ }")
+                && line.contains("@Migrate.Dropped(\"why\")")), migrations.detail()::toString);
         assertTrue(PluginValidator.passed(results), "a warning is never a failure");
+    }
+
+    /** An element whose body a bot can hold needs no rule repeating it (2026-12-16). */
+    @Test
+    void an_element_whose_own_body_says_what_replaces_it_needs_no_rule(@TempDir Path dir) throws IOException {
+        String api = GOOD_API.replace("public final class Api {", """
+                public final class Api {
+                    public Api() { }
+                    public Api(int times, String name) { }
+                    public Api named(String... names) { return this; }
+                    public static final String NAME = "n";
+                    @Deprecated(forRemoval = true) public Api(String name) { this(1, name); }
+                    @Deprecated(forRemoval = true) public static String old(String who) { return Api.greet(who); }
+                    @Deprecated(forRemoval = true) public Api called(String... names) { return named(names); }
+                    @Deprecated(forRemoval = true) public static final String CALLED = NAME;
+                """);
+        CheckResult migrations = result(PluginValidator.validate(subject(dir, GOOD_POM, GOOD_PLUGIN, api)),
+                Check.MIGRATIONS);
+        assertEquals(Status.PASS, migrations.status(), migrations::toString);
+        assertTrue(migrations.detail().getFirst().startsWith("4 element(s)"), migrations.detail()::toString);
     }
 
     @Test

@@ -106,7 +106,7 @@ public enum Check {
      * sources, or is marked {@code @Migrate.Dropped} (2026-11-01). Only ever a {@link Status#WARN}: Studio repairs a
      * bot's uses of an element removed with neither by its default, with nothing from the plugin.
      */
-    MIGRATIONS("migrations", "Every element deprecated for removal has a @Migrate rule or is dropped");
+    MIGRATIONS("migrations", "Every element deprecated for removal says what replaces it, or is dropped");
 
     private final String id;
     private final String title;

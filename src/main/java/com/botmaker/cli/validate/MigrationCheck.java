@@ -3,9 +3,11 @@
 
 package com.botmaker.cli.validate;
 
-import com.botmaker.plugin.api.meta.Migrate;
 import com.botmaker.java.grammar.SourceParser;
+import com.botmaker.java.index.nav.OwnBody;
 import com.botmaker.java.parse.JavaLevel;
+import com.botmaker.plugin.api.meta.Migrate;
+import com.botmaker.plugin.host.PluginPoms;
 import org.eclipse.jdt.core.dom.ASTVisitor;
 import org.eclipse.jdt.core.dom.Annotation;
 import org.eclipse.jdt.core.dom.ArrayType;
@@ -42,7 +44,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
@@ -50,9 +54,9 @@ import java.util.stream.Stream;
 
 /**
  * {@link Check#MIGRATIONS} (2026-11-01): each element of the plugin's own classes marked
- * {@code @Deprecated(forRemoval = true)} has a {@code @Migrate} rule in the plugin's sources, or says
- * {@link Migrate.Dropped} that none replaces it. Only ever a {@link Status#WARN}: a bot whose element is removed with
- * neither still gets Studio's default repair.
+ * {@code @Deprecated(forRemoval = true)} has a {@code @Migrate} rule in the plugin's sources, a body of its own that
+ * says what replaces it ({@link OwnBody}, 2026-12-16), or says {@link Migrate.Dropped} that nothing does. Only ever a
+ * {@link Status#WARN}: a bot whose element is removed with none of them still gets Studio's default repair.
  *
  * <p>A rule is matched by what its own signature says, read without compiling: the owner's simple name, the
  * element's name and its parameters' simple erased types ({@code @Migrate.Self} left out). That is as much as the
@@ -84,7 +88,7 @@ final class MigrationCheck {
     private static CheckResult run(PluginSubject subject, Path own, ClassLoader loader) throws IOException {
         List<AnnotatedElement> deprecated = deprecated(own, loader);
         if (deprecated.isEmpty()) return CheckResult.pass(Check.MIGRATIONS, "nothing is deprecated for removal");
-        List<String> sources;
+        Map<String, String> sources;
         try {
             sources = sources(subject.pom(), own);
         } catch (IOException e) {
@@ -95,19 +99,55 @@ final class MigrationCheck {
                     + " sources beside the pom or the jar to read their @Migrate rules from");
         }
         Set<Named> rules = new HashSet<>();
-        for (String source : sources) rules.addAll(rules(source));
+        for (String source : sources.values()) rules.addAll(rules(source));
+        List<OwnBody> bodies = bodies(subject, own, sources);
         List<String> open = new ArrayList<>();
         for (AnnotatedElement element : deprecated) {
-            if (!covered(element, rules)) {
-                open.add(display(element) + " is deprecated for removal with no @Migrate rule: write one beside it,"
-                        + " or mark it @Migrate.Dropped(\"why\") when nothing replaces it");
-            }
+            if (covered(element, rules)) continue;
+            OwnBody body = bodies.stream().filter(each -> declares(each, element)).findFirst().orElse(null);
+            if (body != null && body.serves()) continue;
+            open.add(display(element) + " is deprecated for removal with no @Migrate rule"
+                    + (body == null ? ": write one" : ", and its own body cannot stand for one: " + body.problem()
+                    + ". Write " + body.skeleton()) + " in the plugin, or mark it @Migrate.Dropped(\"why\") when"
+                    + " nothing replaces it");
         }
         if (open.isEmpty()) {
             return CheckResult.pass(Check.MIGRATIONS, deprecated.size() + " element(s) deprecated for removal, each"
-                    + " with a rule or dropped");
+                    + " with a rule or a body that is one, or dropped");
         }
         return CheckResult.warn(Check.MIGRATIONS, open);
+    }
+
+    /** What each element marked for removal says by its own body; none when {@code own} is not one plugin. */
+    private static List<OwnBody> bodies(PluginSubject subject, Path own, Map<String, String> sources) {
+        List<PluginPoms.PluginPom> poms = PluginPoms.read(own);
+        if (poms.size() != 1) return List.of();
+        return OwnBody.read(sources, subject.classpath().stream().map(Path::toString).toList(),
+                poms.getFirst()::nameable);
+    }
+
+    /** Whether {@code body} is {@code element}'s, by its owner, name and erased parameter types. */
+    private static boolean declares(OwnBody body, AnnotatedElement element) {
+        Class<?> owner = element instanceof Class<?> type ? type : ((Member) element).getDeclaringClass();
+        if (!body.owner().equals(owner.getCanonicalName())) return false;
+        List<String> types = body.self() ? body.types().subList(1, body.types().size()) : body.types();
+        return switch (element) {
+            case Class<?> _ -> body.kind() == Migrate.Kind.TYPE;
+            case Field field -> body.kind() == Migrate.Kind.FIELD && body.name().equals(field.getName());
+            case Method method -> body.kind() == Migrate.Kind.METHOD && body.name().equals(method.getName())
+                    && types.equals(erased(method.getParameterTypes()));
+            case Constructor<?> constructor -> {
+                List<String> raw = erased(constructor.getParameterTypes());
+                boolean inner = owner.isMemberClass() && !Modifier.isStatic(owner.getModifiers());
+                yield body.kind() == Migrate.Kind.CONSTRUCTOR
+                        && types.equals(inner ? raw.subList(1, raw.size()) : raw);
+            }
+            default -> false;
+        };
+    }
+
+    private static List<String> erased(Class<?>[] types) {
+        return Stream.of(types).map(Class::getCanonicalName).toList();
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -332,17 +372,20 @@ final class MigrationCheck {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * The text of every {@code .java} file of the plugin: under {@code src} beside {@code pom} less
-     * {@code src/test}, else in the {@code -sources.jar} beside {@code own}; {@code null} when there is neither.
+     * The text of every {@code .java} file of the plugin, by its path below its source root: under {@code src} beside
+     * {@code pom} less {@code src/test}, else in the {@code -sources.jar} beside {@code own}; {@code null} when there
+     * is neither.
      */
-    static List<String> sources(Path pom, Path own) throws IOException {
+    static Map<String, String> sources(Path pom, Path own) throws IOException {
         Path src = pom == null || pom.getParent() == null ? null : pom.getParent().resolve("src");
         if (src != null && Files.isDirectory(src)) {
             Path tests = src.resolve("test");
-            List<String> texts = new ArrayList<>();
+            Path main = src.resolve("main/java");
+            Map<String, String> texts = new LinkedHashMap<>();
             try (Stream<Path> files = Files.walk(src)) {
                 for (Path file : files.filter(f -> !f.startsWith(tests) && f.toString().endsWith(".java")).toList()) {
-                    texts.add(Files.readString(file));
+                    Path root = file.startsWith(main) ? main : src;
+                    texts.put(root.relativize(file).toString().replace('\\', '/'), Files.readString(file));
                 }
             }
             return texts;
@@ -351,12 +394,12 @@ final class MigrationCheck {
         if (!name.endsWith(".jar")) return null;
         Path jar = own.resolveSibling(name.substring(0, name.length() - ".jar".length()) + "-sources.jar");
         if (!Files.isRegularFile(jar)) return null;
-        List<String> texts = new ArrayList<>();
+        Map<String, String> texts = new LinkedHashMap<>();
         try (JarFile file = new JarFile(jar.toFile())) {
             for (JarEntry entry : Collections.list(file.entries())) {
                 if (entry.isDirectory() || !entry.getName().endsWith(".java")) continue;
                 try (InputStream in = file.getInputStream(entry)) {
-                    texts.add(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                    texts.put(entry.getName(), new String(in.readAllBytes(), StandardCharsets.UTF_8));
                 }
             }
         }
