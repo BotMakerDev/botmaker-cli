@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A gap has a status** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 1): `GapStatus` (problem,
+  suggestion, choice, fine) from `GapKind.status()` — a shape or a read-back missing is a problem, an overload with no
+  `Ref` a suggestion, *not in the palette* a choice, never a fault — and `GapKind.whyItMatters()` says what a bot's
+  author meets while it stays open. `PluginView` sorts its types worst status first and gives the plugin window's
+  Overview its queue (`next()`: problems, then suggestions, the type a bot reaches most first; choices never) and its
+  tiles (`inventory()`: each palette category's offered members, the values, the windows); each `TypeView` says its
+  package, whether it is `internal`, its status, its palette category and each member's `PaletteState` (offered,
+  hidden, not decided). All are derived from what the view already carries, so its JSON does not change.
 - **`AiTool.Work`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 9): a session on a plugin (`PLUGIN`) keeps
   the tool's own file edits (Claude Code's Edit and Write, Codex's `workspace-write`, Gemini's writing tools,
   opencode's `edit`), only the shell being off unless allowed, and its prompt names `plugin_engine`. `BOT`, the

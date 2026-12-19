@@ -54,6 +54,33 @@ public enum GapKind {
         return displayName;
     }
 
+    /** How much a gap of this kind matters (spec {@code 2026-12-19-plugin-window-guidance-design.md} decision 2). */
+    public GapStatus status() {
+        return switch (this) {
+            case UNREADABLE_TYPE, UNSHAPED_FACTORY, UNSHAPED_BUILDER -> GapStatus.PROBLEM;
+            case NO_REF -> GapStatus.SUGGESTION;
+            case NOT_IN_PALETTE -> GapStatus.CHOICE;
+            case UNKNOWN -> GapStatus.UNKNOWN;
+        };
+    }
+
+    /** What a bot's author meets while a gap of this kind stays open: the plugin window's <i>Why?</i>. */
+    public String whyItMatters() {
+        return switch (this) {
+            case UNSHAPED_FACTORY -> "A bot that calls it cannot be edited as blocks: Studio shows the call as Java"
+                    + " text, which the bot's author can only type.";
+            case UNSHAPED_BUILDER -> "A chain with this step cannot be edited as blocks: Studio shows the whole chain"
+                    + " as Java text.";
+            case UNREADABLE_TYPE -> "Studio cannot read a value of this type back from the bot, so its slot shows Java"
+                    + " text and no editor.";
+            case NO_REF -> "The palette, the run's trace and the plugin's tools cannot tell this overload from the"
+                    + " others. Nothing breaks.";
+            case NOT_IN_PALETTE -> "The bot's author finds it only by typing it, not in the palette. Offering it and"
+                    + " keeping it hidden are both right.";
+            case UNKNOWN -> "";
+        };
+    }
+
     public static GapKind fromId(String id) {
         return Arrays.stream(values()).filter(k -> k.id.equals(id)).findFirst().orElse(UNKNOWN);
     }

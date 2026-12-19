@@ -5,22 +5,27 @@ package com.botmaker.cli.engine;
 
 import com.botmaker.cli.engine.LibraryApi.LibraryMember;
 import com.botmaker.cli.engine.LibraryApi.LibraryType;
+import com.botmaker.plugin.api.catalog.Category;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
  * What the plugin window draws (plan {@code 2026-12-19-plugin-project.md} phase 4): the engine's model and its open
  * gaps as plain records, by type and by kind of glue. The core sends it as is; the window keeps nothing else.
  *
- * @param types     each type the library has or the glue names, those with a gap first, then by name
+ * @param types     each type the library has or the glue names, by {@linkplain TypeView#status status} (problems first,
+ *                  fine last), then by name
  * @param byKind    the same gaps and steps by kind of glue, one entry per kind, in the kinds' order
  * @param counts    the open gaps by kind, every kind present
  * @param stale     the dismissals of {@code check.txt} that dismiss nothing
@@ -66,6 +71,127 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
             facts = facts == null ? List.of() : List.copyOf(facts);
             palette = palette == null ? List.of() : List.copyOf(palette);
         }
+
+        /** Its package, empty for a type of the default package. */
+        public String packageName() {
+            int dot = name.lastIndexOf('.');
+            return dot < 0 ? "" : name.substring(0, dot);
+        }
+
+        /** Whether a segment of its package is {@code internal}: what a bot only receives, hidden by default. */
+        public boolean internal() {
+            return Arrays.asList(packageName().split("\\.")).contains("internal");
+        }
+
+        /** Its worst gap's status, {@link GapStatus#FINE} with none. */
+        public GapStatus status() {
+            return gaps.stream().map(g -> g.kind().status()).min(GapStatus.WORST_FIRST).orElse(GapStatus.FINE);
+        }
+
+        /** How many of its members a bot reaches without an instance or along a chain: factories, steps, statics. */
+        public int reached() {
+            return (int) members.stream().filter(m -> REACHED.contains(m.role())).count();
+        }
+
+        /** The category its palette offer names by id, empty when it is not offered. */
+        public String category() {
+            return offer().map(s -> s.words().isEmpty() || s.words().getFirst().isBlank() ? ""
+                    : s.words().getFirst()).orElse("");
+        }
+
+        /**
+         * Where {@code member} stands in the palette: hidden by name (all its overloads, as the host hides them),
+         * offered with its type, undecided while it is a static of a type with a not-in-palette gap (what that gap is
+         * about), else hidden (a type reached, or a gap dismissed).
+         */
+        public PaletteState paletteState(Member member) {
+            boolean hidden = palette.stream().anyMatch(s -> s.step().equals("hidden") && s.members().stream()
+                    .anyMatch(m -> m.name().equals(member.name())));
+            if (hidden) return PaletteState.HIDDEN;
+            if (offer().isPresent()) return PaletteState.OFFERED;
+            boolean isStatic = members.stream().anyMatch(m -> m.id().equals(member)
+                    && m.role() == LibraryApi.Role.STATIC);
+            return isStatic && gaps.stream().anyMatch(g -> g.kind() == GapKind.NOT_IN_PALETTE)
+                    ? PaletteState.UNDECIDED : PaletteState.HIDDEN;
+        }
+
+        private Optional<GlueStep> offer() {
+            return palette.stream().filter(s -> s.step().equals("offer")).findFirst();
+        }
+    }
+
+    /** A member's place in the palette, the window's palette filter. */
+    public enum PaletteState {
+        OFFERED("offered", "Offered"),
+        HIDDEN("hidden", "Hidden"),
+        UNDECIDED("undecided", "Not decided"),
+        UNKNOWN("unknown", "Unknown");
+
+        private final String id;
+        private final String displayName;
+
+        PaletteState(String id, String displayName) {
+            this.id = id;
+            this.displayName = displayName;
+        }
+
+        public String id() {
+            return id;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+
+        public static PaletteState fromId(String id) {
+            return Arrays.stream(values()).filter(s -> s.id.equals(id)).findFirst().orElse(UNKNOWN);
+        }
+    }
+
+    /** One tile of what a bot's author gets: a palette category, or values, or windows, with how many it holds. */
+    public record Shelf(String label, int count) {
+        public Shelf {
+            Objects.requireNonNull(label, "label");
+        }
+    }
+
+    private static final Set<LibraryApi.Role> REACHED = Set.of(LibraryApi.Role.FACTORY, LibraryApi.Role.BUILDER,
+            LibraryApi.Role.STATIC);
+
+    /**
+     * The Overview's queue (spec decision 2 and § The how): the open problems, then the suggestions, each by the owning
+     * type's {@linkplain TypeView#reached reached} members, most first, then by member. Choices never enter it.
+     */
+    public List<Gap> next() {
+        Map<String, Integer> reached = new HashMap<>();
+        types.forEach(t -> reached.put(t.name(), t.reached()));
+        return types.stream().flatMap(t -> t.gaps().stream()).filter(g -> g.kind().status().queued())
+                .sorted(Comparator.comparing((Gap g) -> g.kind().status(), GapStatus.WORST_FIRST)
+                        .thenComparing(g -> -reached.getOrDefault(g.member().owner(), 0))
+                        .thenComparing(g -> g.member().toString()))
+                .toList();
+    }
+
+    /**
+     * What a bot's author gets, the Overview's tiles: each palette category, by id, with the blocks its offers bring
+     * (the offered factories, chain steps and statics, less the hidden ones), in the order first offered, then the
+     * read-only values and windows by kind. Empty shelves are left out.
+     */
+    public List<Shelf> inventory() {
+        Map<String, Integer> categories = new LinkedHashMap<>();
+        for (TypeView type : types) {
+            if (type.category().isEmpty()) continue;
+            int offered = (int) type.members().stream()
+                    .filter(m -> REACHED.contains(m.role()) && type.paletteState(m.id()) == PaletteState.OFFERED)
+                    .count();
+            categories.merge(type.category(), offered, Integer::sum);
+        }
+        List<Shelf> shelves = new ArrayList<>();
+        categories.forEach((id, count) -> shelves.add(new Shelf(Category.of(id).label(), count)));
+        for (GlueKind kind : List.of(GlueKind.VALUES, GlueKind.WINDOWS)) {
+            shelves.add(new Shelf(kind.displayName(), (int) readOnly.stream().filter(s -> s.kind() == kind).count()));
+        }
+        return shelves.stream().filter(s -> s.count() > 0).toList();
     }
 
     /** One kind's tab: its open gaps first, then the glue of that kind. */
@@ -92,7 +218,7 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
                     of(steps, GlueKind.CALL_FACTS, name), of(steps, GlueKind.PALETTE, name),
                     model.type(name).map(LibraryType::members).orElse(List.of())));
         }
-        types.sort(Comparator.comparing((TypeView t) -> t.gaps().isEmpty()).thenComparing(TypeView::name));
+        types.sort(Comparator.comparing(TypeView::status, GapStatus.WORST_FIRST).thenComparing(TypeView::name));
 
         List<KindView> kinds = Arrays.stream(GlueKind.values()).filter(k -> k != GlueKind.UNKNOWN)
                 .map(k -> new KindView(k, result.gaps().stream().filter(g -> GlueKind.of(g.kind()) == k).toList(),
