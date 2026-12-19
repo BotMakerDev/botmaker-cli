@@ -11,10 +11,10 @@ import com.botmaker.cli.project.Poms;
  * {@code <name>-plugin}, two modules of one repository, so a reader of a coordinate always knows which half it is.
  * A plugin that renames itself to follow it keeps its bots by {@code botmaker.plugin.formerly}.
  */
-final class NameCheck {
+public final class NameCheck {
 
-    /** What every plugin's artifactId ends in. */
-    static final String SUFFIX = "-plugin";
+    /** What every plugin's artifactId ends in; {@code plugin check} finds the library by it. */
+    public static final String SUFFIX = "-plugin";
 
     private NameCheck() {}
 

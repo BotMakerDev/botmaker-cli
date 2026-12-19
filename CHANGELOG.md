@@ -15,6 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`botmaker plugin check`** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 6): builds the plugin from its
+  repository's aggregator (so the sibling library is read from its sources, not a stale local jar), finds its library
+  by the naming standard (`<name>` beside `<name>-plugin`), and prints the engine's gaps grouped by kind, or `--json`
+  for an agent. `src/main/botmaker/check.txt` in the plugin module dismisses gaps, `<member> <reason>` per line; a line
+  naming no member of the library, or giving no reason, is reported as stale. Exit 1 while a gap or a stale line is
+  left.
+
 - **The plugin engine's model** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 5): `engine.PluginModel` reads
   a plugin module beside its library, the library's public surface by ClassGraph and the module's sources by
   `botmaker-java`'s bound parser, and lists what the glue does not say as typed `Gap`s: a factory with no shape, a

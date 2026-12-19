@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -246,6 +247,15 @@ class CommandLineTest {
                 "--help/x", "-a/b", "a/-b", "a/.", "a/.."}) {
             assertThrows(IOException.class, () -> BotNewCommand.slug(bad), bad);
         }
+    }
+
+    /** {@code plugin check} takes its directory as a position and {@code --json} for an agent. */
+    @Test
+    void check_takes_a_directory_and_json() {
+        ParseResult verb = parse("plugin", "check", "plugins/mine", "--json").subcommand().subcommand();
+        assertEquals("plugins/mine", verb.matchedPositionalValue(0, ""));
+        assertTrue(verb.hasMatchedOption("--json"));
+        assertFalse(parse("plugin", "check").subcommand().subcommand().hasMatchedOption("--json"));
     }
 
     /** The option `botmaker plugin run` passes to Studio as a named JavaFX parameter. */

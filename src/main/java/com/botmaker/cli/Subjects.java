@@ -3,9 +3,11 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.engine.PluginModel;
 import com.botmaker.cli.project.PluginModules;
 import com.botmaker.cli.project.Poms;
 import com.botmaker.cli.validate.LastRelease;
+import com.botmaker.cli.validate.NameCheck;
 import com.botmaker.cli.validate.PluginSubject;
 
 import java.io.IOException;
@@ -264,6 +266,95 @@ public final class Subjects {
         if (!result.ok()) {
             throw new IOException("could not resolve the plugin's dependencies:\n" + result.tail(20));
         }
+        return entries(out);
+    }
+
+    /**
+     * The plugin engine's model of a working copy ({@code plugin check}), compiled from {@code given} (the root when the
+     * plugin is one of its modules, so the sibling library resolves to its {@code target/classes}). The library is the
+     * dependency the plugin's artifactId names without {@value NameCheck#SUFFIX}, the naming standard's pair.
+     */
+    public PluginModel model(Path given) throws IOException {
+        Path dir = PluginModules.local(given);
+        Path pom = dir.resolve("pom.xml");
+        if (!Files.isRegularFile(pom)) {
+            throw new IOException("no pom.xml in " + dir.toAbsolutePath() + " — point `botmaker plugin check` at a"
+                    + " plugin project");
+        }
+        String artifactId = Poms.coordinate(pom).artifactId();
+        if (!artifactId.endsWith(NameCheck.SUFFIX) || artifactId.length() == NameCheck.SUFFIX.length()) {
+            throw new IOException("'" + artifactId + "' does not end in " + NameCheck.SUFFIX + ": the engine finds a"
+                    + " plugin's library by the naming standard, a library <name> and its plugin <name>-plugin");
+        }
+        String libraryId = artifactId.substring(0, artifactId.length() - NameCheck.SUFFIX.length());
+        // The library's groupId as the plugin's pom names it, the plugin's own when written as a property.
+        String libraryGroup = Poms.dependencies(pom).stream().filter(d -> d.artifactId().equals(libraryId))
+                .map(Poms.Dependency::groupId).filter(g -> g != null && !g.contains("${")).findFirst()
+                .orElse(Poms.coordinate(pom).groupId());
+        // Given the plugin module itself, the build still runs from the aggregator listing it: alone, Maven would read
+        // the library from the local repository, a jar older than the sibling's sources.
+        Path parent = dir.getParent();
+        Path parentPom = parent == null ? null : parent.resolve("pom.xml");
+        Path root = parentPom != null && Files.isRegularFile(parentPom) && Poms.modules(parentPom).stream()
+                .anyMatch(m -> parent.resolve(m).normalize().equals(dir.normalize())) ? parent : given;
+        console.step("Compiling…");
+        // Relative, so each module of the reactor writes its own and the plugin's is read; compile scope, since the
+        // sources are read against what they compile against, the provided contract with it.
+        Mvn.Result built = mvn.run(root, "-q", "-DskipTests", "compile", "dependency:build-classpath",
+                "-DincludeScope=compile", "-Dmdep.outputFile=target/" + ENGINE_CLASSPATH);
+        if (!built.ok()) {
+            throw new IOException("the plugin does not compile:\n" + built.tail(20));
+        }
+        List<Path> classpath = entries(dir.resolve("target").resolve(ENGINE_CLASSPATH));
+        Path library = null;
+        for (Path entry : classpath) {
+            if (isLibrary(entry, libraryGroup, libraryId)) {
+                library = entry;
+                break;
+            }
+        }
+        if (library == null) {
+            throw new IOException("the plugin depends on no '" + libraryId + "', its library by the naming standard");
+        }
+        Path found = library;
+        return PluginModel.read(dir, library, classpath.stream().filter(e -> !e.equals(found)).toList());
+    }
+
+    private static final String ENGINE_CLASSPATH = "botmaker-engine-classpath.txt";
+
+    /**
+     * Whether a classpath entry is the artifact {@code groupId:artifactId}: a reactor module's {@code target/classes}
+     * whose pom names it, or a jar of the local repository's {@code <group path>/<artifactId>/<version>/…jar}.
+     */
+    private static boolean isLibrary(Path entry, String groupId, String artifactId) throws IOException {
+        if (Files.isDirectory(entry)) {
+            Path pom = entry.getParent() == null || entry.getParent().getParent() == null ? null
+                    : entry.getParent().getParent().resolve("pom.xml");
+            if (pom == null || !Files.isRegularFile(pom)) return false;
+            Poms.Dependency coordinate = Poms.coordinate(pom);
+            return coordinate.artifactId().equals(artifactId) && groupId.equals(coordinate.groupId());
+        }
+        Path version = entry.getParent();
+        Path artifact = version == null ? null : version.getParent();
+        if (artifact == null || !artifact.getFileName().toString().equals(artifactId)) return false;
+        Path group = artifact.getParent();
+        for (String segment : reversed(groupId.split("\\."))) {
+            if (group == null || !group.getFileName().toString().equals(segment)) return false;
+            group = group.getParent();
+        }
+        return true;
+    }
+
+    private static String[] reversed(String[] parts) {
+        String[] out = new String[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            out[i] = parts[parts.length - 1 - i];
+        }
+        return out;
+    }
+
+    /** The entries of a {@code dependency:build-classpath} output file; none when it is missing or empty. */
+    private static List<Path> entries(Path out) throws IOException {
         if (!Files.isRegularFile(out)) {
             return List.of();
         }

@@ -3,6 +3,7 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.engine.CheckFile;
 import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.PluginModel;
@@ -60,6 +61,52 @@ class PluginModelTest {
         assertEquals(GapKind.UNSHAPED_FACTORY, gap.kind());
         assertEquals("to", gap.member().name());
         assertTrue(gap.member().owner().endsWith(".Greeting"), gap::toString);
+    }
+
+    @Test
+    void a_dismissed_gap_is_not_reported(@TempDir Path work) throws IOException {
+        Example example = Example.write(work);
+        Gap gap = removeShape(example);
+        Path check = example.module().resolve(CheckFile.PATH);
+        Files.createDirectories(check.getParent());
+        Files.writeString(check, "# kept by hand\n\n" + gap.member() + " the host writes it by its constructor\n");
+
+        CheckFile.Result result = CheckFile.read(example.module()).apply(example.model());
+
+        assertEquals(List.of(), result.gaps());
+        assertEquals(List.of(), result.findings());
+        assertTrue(result.clean());
+        assertEquals(List.of("No gap."), PluginCheckCommand.text(result));
+    }
+
+    @Test
+    void a_stale_dismissal_is_a_finding(@TempDir Path work) throws IOException {
+        Example example = Example.write(work);
+        Gap gap = removeShape(example);
+        CheckFile file = CheckFile.parse(List.of("com.acme.demo.Gone#to()V it was renamed", gap.member().toString()));
+
+        CheckFile.Result result = file.apply(example.model());
+
+        assertEquals(List.of(gap), result.gaps());
+        assertEquals(List.of(1, 2), result.findings().stream().map(f -> f.line().number()).toList());
+        assertTrue(result.findings().get(0).why().contains("no member"), result::toString);
+        assertTrue(result.findings().get(1).why().contains("no reason"), result::toString);
+        List<String> text = PluginCheckCommand.text(result);
+        assertEquals(GapKind.UNSHAPED_FACTORY.displayName() + " (1)", text.getFirst());
+        assertTrue(text.getLast().startsWith("1 gap(s), 2 stale dismissal(s)."), text::toString);
+        String json = PluginCheckCommand.json(result);
+        assertTrue(json.contains("\"kind\":\"" + GapKind.UNSHAPED_FACTORY.id() + "\""), json);
+        assertTrue(json.contains("\"line\":1"), json);
+    }
+
+    /** The example with {@code .writtenAs(Greeting::to)} removed, and the one gap that leaves. */
+    private static Gap removeShape(Example example) throws IOException {
+        Path types = files(example.module().resolve("src/main/java")).stream()
+                .filter(p -> read(p).contains(".writtenAs(Greeting::to)")).findFirst().orElseThrow();
+        Files.writeString(types, read(types).replace(".writtenAs(Greeting::to)", ""));
+        List<Gap> gaps = example.model().gaps();
+        assertEquals(1, gaps.size(), gaps::toString);
+        return gaps.getFirst();
     }
 
     /**
