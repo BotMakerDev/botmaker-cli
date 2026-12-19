@@ -165,7 +165,7 @@ final class PluginNewCommand implements Callable<Integer> {
     }
 
     /** {@code discord-notifier} to {@code Discord Notifier} — the name a user reads in Studio. */
-    private static String title(String artifactId) {
+    static String title(String artifactId) {
         StringBuilder out = new StringBuilder();
         for (String word : artifactId.split("[-_.]")) {
             if (word.isEmpty()) {
