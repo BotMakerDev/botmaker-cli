@@ -4,6 +4,7 @@
 package com.botmaker.cli;
 
 import com.botmaker.cli.engine.CheckFile;
+import com.botmaker.cli.engine.EditStage;
 import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.GlueEdit;
@@ -271,7 +272,38 @@ class PluginModelTest {
         assertEquals(before, read(palette));
         assertTrue(answer.lines().getFirst().startsWith("Wrote label("), answer::text);
         assertEquals("Put every file back: BUILD FAILURE: cannot find symbol", answer.lines().getLast());
+        assertEquals("Put every file back: BUILD FAILURE: cannot find symbol", answer.summary());
         assertTrue(!answer.clean());
+    }
+
+    @Test
+    void an_edit_tells_its_stages_and_answers_in_one_line(@TempDir Path work) throws IOException {
+        Example example = Example.write(work);
+        PluginEngine engine = new PluginEngine(dir -> example.model());
+        GlueEdit label = GlueEdit.parse(List.of("label", "DemoApi::greet", "Hi"), example.model().library());
+        List<EditStage> stages = new ArrayList<>();
+
+        PluginEngine.Answer answer = engine.edit(example.module().getParent(), List.of(label), stages::add);
+
+        assertEquals(List.of(EditStage.READING, EditStage.WRITING, EditStage.BUILDING), stages);
+        assertTrue(answer.summary().startsWith("Wrote label("), answer.summary());
+        assertTrue(!answer.summary().contains("\n"), answer.summary());
+
+        stages.clear();
+        PluginEngine.Answer again = engine.edit(example.module().getParent(), List.of(label), stages::add);
+        assertEquals(List.of(EditStage.READING, EditStage.WRITING), stages, "nothing written, nothing built");
+        assertEquals("Nothing to change.", again.summary());
+    }
+
+    @Test
+    void a_summary_names_the_first_and_counts_the_rest() {
+        assertEquals("Wrote label(Api::greet)", PluginEngine.summary(List.of("label(Api::greet)"), List.of(), 3, 3));
+        assertEquals("Wrote a and 2 more — 277 gaps to 276",
+                PluginEngine.summary(List.of("a", "b", "c"), List.of(), 277, 276));
+        assertEquals("Wrote a; Left b: why (and 1 more left) — 1 gap to 0",
+                PluginEngine.summary(List.of("a"), List.of("Left b: why", "Left c: why"), 1, 0));
+        assertEquals("Left b: it is labelled already",
+                PluginEngine.summary(List.of(), List.of("Left b: it is\n  labelled already"), 0, 0));
     }
 
     @Test

@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **An edit answers in one line and tells its stages** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md`
+  phase 2): `PluginEngine.Answer.summary()` says what the edit did in one line — the first edit written and how many
+  more, the first one left, and the gap count when it moved (`Wrote label(Api::greet) — 277 gaps to 276`); a rebuild
+  that fails gives `Put every file back: ` and its first `[ERROR]` line only. `lines()` keeps the whole report.
+  `edit(dir, edits, stages)` tells each `EditStage` as it begins: reading, writing, building (none when nothing was
+  written).
 - **A gap has a status** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 1): `GapStatus` (problem,
   suggestion, choice, fine) from `GapKind.status()` — a shape or a read-back missing is a problem, an overload with no
   `Ref` a suggestion, *not in the palette* a choice, never a fault — and `GapKind.whyItMatters()` says what a bot's

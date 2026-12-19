@@ -4,6 +4,7 @@
 package com.botmaker.cli;
 
 import com.botmaker.cli.engine.CheckFile;
+import com.botmaker.cli.engine.EditStage;
 import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.GlueEdit;
@@ -19,6 +20,8 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -35,10 +38,20 @@ public final class PluginEngine {
         PluginModel model(Path dir) throws IOException;
     }
 
-    /** What a check or a fix says, line by line, and whether no gap and no stale dismissal is left. */
-    public record Answer(List<String> lines, boolean clean) {
+    /**
+     * What a check or a fix says, line by line, and whether no gap and no stale dismissal is left.
+     *
+     * @param summary an edit's answer in one line (plan {@code 2026-12-19-plugin-window-guidance.md} phase 2): what it
+     *                wrote, left or put back, and how the gaps moved; empty for a check or a fix
+     */
+    public record Answer(List<String> lines, boolean clean, String summary) {
         public Answer {
             lines = List.copyOf(lines);
+            summary = summary == null ? "" : summary;
+        }
+
+        public Answer(List<String> lines, boolean clean) {
+            this(lines, clean, "");
         }
 
         public String text() {
@@ -149,7 +162,15 @@ public final class PluginEngine {
      * reason. A plugin that no longer builds gets every file put back, and the answer's last line says why.
      */
     public Answer edit(Path dir, List<GlueEdit> edits) throws IOException {
-        return edit(dir, models.model(dir), model -> edits);
+        return edit(dir, edits, stage -> {
+        });
+    }
+
+    /** {@link #edit(Path, List)}, telling {@code stages} each stage as it begins: reading, writing, building. */
+    public Answer edit(Path dir, List<GlueEdit> edits, Consumer<EditStage> stages) throws IOException {
+        stages.accept(EditStage.READING);
+        PluginModel model = models.model(dir);
+        return edit(dir, model, m -> edits, stages);
     }
 
     /**
@@ -158,37 +179,67 @@ public final class PluginEngine {
      * @throws IllegalArgumentException with the reason when the words name no edit, or nothing of the library
      */
     public Answer editWords(Path dir, List<String> words) throws IOException {
-        return edit(dir, models.model(dir), model -> List.of(GlueEdit.parse(words, model.library())));
+        return edit(dir, models.model(dir), model -> List.of(GlueEdit.parse(words, model.library())), stage -> {
+        });
     }
 
-    private Answer edit(Path dir, PluginModel model, Function<PluginModel, List<GlueEdit>> edits) throws IOException {
+    private Answer edit(Path dir, PluginModel model, Function<PluginModel, List<GlueEdit>> edits,
+                        Consumer<EditStage> stages) throws IOException {
         List<GlueEdit> chosen = edits.apply(model);
+        stages.accept(EditStage.WRITING);
+        CheckFile.Result before = CheckFile.read(PluginModules.local(dir)).apply(model);
         List<String> lines = new ArrayList<>();
+        List<String> wrote = new ArrayList<>();
+        List<String> leftOnes = new ArrayList<>();
         GlueEdits session = GlueEdits.open(model);
-        boolean left = false;
         for (GlueEdit edit : chosen) {
             try {
-                lines.add(session.apply(edit).map(line -> "Wrote " + line).orElse(edit.shown() + ": so already."));
+                Optional<String> line = session.apply(edit);
+                line.ifPresent(wrote::add);
+                lines.add(line.map(l -> "Wrote " + l).orElse(edit.shown() + ": so already."));
             } catch (IllegalStateException e) {
-                lines.add("Left " + edit.shown() + ": " + e.getMessage());
-                left = true;
+                String left = "Left " + edit.shown() + ": " + (e.getMessage() != null ? e.getMessage() : e.toString());
+                leftOnes.add(left);
+                lines.add(left);
             }
         }
         List<GlueEdits.Written> written = session.write();
         if (written.isEmpty()) {
             lines.add("Nothing to change.");
-            return new Answer(lines, !left && CheckFile.read(PluginModules.local(dir)).apply(model).clean());
+            String summary = leftOnes.isEmpty() ? "Nothing to change." : summary(List.of(), leftOnes, 0, 0);
+            return new Answer(lines, leftOnes.isEmpty() && before.clean(), summary);
         }
+        stages.accept(EditStage.BUILDING);
         CheckFile.Result after;
         try {
             after = result(dir);
         } catch (IOException | RuntimeException e) {
             GlueEdits.restore(written);
-            lines.add("Put every file back: " + (e.getMessage() != null ? e.getMessage() : e));
-            return new Answer(lines, false);
+            String why = e.getMessage() != null ? e.getMessage() : e.toString();
+            lines.add("Put every file back: " + why);
+            return new Answer(lines, false, "Put every file back: " + PluginView.firstError(why));
         }
         lines.addAll(text(after));
-        return new Answer(lines, !left && after.clean());
+        return new Answer(lines, leftOnes.isEmpty() && after.clean(),
+                summary(wrote, leftOnes, before.gaps().size(), after.gaps().size()));
+    }
+
+    /**
+     * An edit's one line: the first file line it wrote and how many more, each edit it left, and the gaps' move when
+     * they moved ({@code "Wrote … and 2 more — 277 gaps to 276"}).
+     */
+    static String summary(List<String> wrote, List<String> left, int gapsBefore, int gapsAfter) {
+        List<String> parts = new ArrayList<>();
+        if (!wrote.isEmpty()) {
+            parts.add("Wrote " + wrote.getFirst() + (wrote.size() > 1 ? " and " + (wrote.size() - 1) + " more" : ""));
+        }
+        if (!left.isEmpty()) {
+            // A reason of several lines stays one line here; the report keeps it whole.
+            parts.add(left.getFirst().replaceAll("\\s*\\R\\s*", " ") + (left.size() > 1 ? " (and " + (left.size() - 1) + " more left)" : ""));
+        }
+        String said = String.join("; ", parts);
+        return gapsBefore == gapsAfter ? said
+                : said + " — " + gapsBefore + " gap" + (gapsBefore == 1 ? "" : "s") + " to " + gapsAfter;
     }
 
     /** The report's lines: each kind's gaps under its name, then the stale dismissals, then the count. */
