@@ -77,6 +77,12 @@ public enum Check {
     PICKERS("pickers", "Every declared type has a picker"),
 
     /**
+     * The plugin's artifactId ends in {@code -plugin}: a library {@code <name>} and its plugin {@code <name>-plugin}
+     * (2026-12-19, {@link NameCheck}).
+     */
+    NAME("name", "The plugin's artifactId ends in -plugin"),
+
+    /**
      * {@code botmaker-studio-api} is {@code provided} or {@code compile}; {@code botmaker-plugin-toolkit} is
      * not {@code provided}.
      */

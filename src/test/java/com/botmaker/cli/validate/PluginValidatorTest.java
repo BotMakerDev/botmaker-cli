@@ -129,7 +129,7 @@ class PluginValidatorTest {
     private static final String GOOD_POM = """
             <project xmlns="http://maven.apache.org/POM/4.0.0">
                 <modelVersion>4.0.0</modelVersion>
-                <groupId>com.example</groupId><artifactId>good</artifactId><version>0.1.0</version>
+                <groupId>com.example</groupId><artifactId>good-plugin</artifactId><version>0.1.0</version>
                 <dependencies>
                     <dependency>
                         <groupId>com.github.BotMakerDev</groupId>
@@ -1305,6 +1305,20 @@ class PluginValidatorTest {
                 </project>
                 """);
         assertEquals(Status.FAIL, result(PluginValidator.validate(subject), Check.POM_SCOPES).status());
+    }
+
+    @Test
+    void an_artifact_id_without_the_plugin_suffix_fails(@TempDir Path dir) throws IOException {
+        CheckResult name = result(PluginValidator.validate(subject(dir,
+                GOOD_POM.replace("good-plugin", "good"))), Check.NAME);
+        assertEquals(Status.FAIL, name.status());
+        assertTrue(name.detail().getFirst().contains("good-plugin"), name.detail()::toString);
+    }
+
+    @Test
+    void the_suffix_alone_is_no_name(@TempDir Path dir) throws IOException {
+        assertEquals(Status.FAIL, result(PluginValidator.validate(subject(dir,
+                GOOD_POM.replace("good-plugin", "-plugin"))), Check.NAME).status());
     }
 
     @Test

@@ -75,6 +75,7 @@ class PluginTemplateTest {
         }
         assertEquals("v0.1.0", made.parentVersion());
         assertEquals("com.acme.demo.plugin.DemoPlugin", made.pluginClass());
+        assertEquals("com.acme.demo-plugin:demo-plugin", made.coordinate());
 
         assertTrue(Files.isRegularFile(project.resolve(".gitignore")), "the .gitignore lost its dot");
         assertTrue(Files.isRegularFile(project.resolve("README.md")));
@@ -83,9 +84,13 @@ class PluginTemplateTest {
         assertTrue(Files.readString(project.resolve("CHANGELOG.md")).contains("botmaker plugin new"));
         byte[] icon = Files.readAllBytes(project.resolve("icon.png"));
         assertEquals("PNG", new String(icon, 1, 3, StandardCharsets.US_ASCII), "the icon was copied as bytes");
-        assertTrue(Files.isRegularFile(project.resolve("src/main/java/com/acme/demo/plugin/DemoPlugin.java")));
-        assertTrue(Files.isRegularFile(project.resolve("src/main/java/com/acme/demo/plugin/types/DemoTypes.java")));
-        assertTrue(Files.isRegularFile(project.resolve("src/test/java/com/acme/demo/plugin/DemoPluginTest.java")));
+        Path plugin = project.resolve("demo-plugin");
+        assertTrue(Files.isRegularFile(plugin.resolve("src/main/java/com/acme/demo/plugin/DemoPlugin.java")));
+        assertTrue(Files.isRegularFile(plugin.resolve("src/main/java/com/acme/demo/plugin/types/DemoTypes.java")));
+        assertTrue(Files.isRegularFile(plugin.resolve("src/test/java/com/acme/demo/plugin/DemoPluginTest.java")));
+        assertTrue(Files.isRegularFile(project.resolve("demo/src/main/java/com/acme/demo/api/DemoApi.java")),
+                "the library is the module named less -plugin");
+        assertFalse(Files.exists(project.resolve("greeter")), "the example's library folder reached the copy");
         assertFalse(Files.exists(project.resolve("minimal")), "the --minimal variant reached a full copy");
         for (Path file : files(project)) {
             if (file.toString().endsWith(".png")) continue;
@@ -99,16 +104,44 @@ class PluginTemplateTest {
 
         String pom = Files.readString(project.resolve("pom.xml"));
         assertTrue(pom.contains("<groupId>com.acme</groupId>\n    <artifactId>demo-plugin</artifactId>"), pom);
-        assertTrue(pom.contains("<name>Demo \"Plugin\"</name>"), pom);
+        assertTrue(pom.contains("<module>demo</module>\n        <module>demo-plugin</module>"), pom);
         assertFalse(pom.contains("botmaker-plugin-archetype"), pom);
+        assertFalse(pom.contains("greeter"), pom);
         assertFalse(pom.contains("maven-assembly-plugin"), "the template's own build reached the copy");
         // On the parent at the version asked for, found from the repository: a new plugin has no umbrella beside it.
         assertTrue(pom.matches("(?s).*<parent>\\s*<groupId>com.github.BotMakerDev</groupId>\\s*"
                 + "<artifactId>botmaker-plugin-parent</artifactId>\\s*<version>v0.1.0</version>\\s*"
                 + "<relativePath/>\\s*</parent>.*"), pom);
         assertFalse(pom.contains("<botmaker.studioapi.version>"), "the parent pins the contract: " + pom);
-        assertTrue(pom.contains("<botmaker.plugin>com.acme.demo.plugin.DemoPlugin</botmaker.plugin>"),
-                "the pom names the renamed class: " + pom);
+
+        String repository = "<parent>\n        <groupId>com.acme</groupId>\n        <artifactId>demo-plugin</artifactId>"
+                + "\n        <version>0.1.0-SNAPSHOT</version>\n    </parent>";
+        String library = Files.readString(project.resolve("demo/pom.xml"));
+        assertTrue(library.contains(repository), library);
+        assertTrue(library.contains("<groupId>com.acme.demo-plugin</groupId>\n    <artifactId>demo</artifactId>"),
+                library);
+        assertFalse(library.contains("botmaker.plugin"), "the library is no plugin: " + library);
+
+        String pluginPom = Files.readString(plugin.resolve("pom.xml"));
+        assertTrue(pluginPom.contains(repository), pluginPom);
+        assertTrue(pluginPom.contains("<groupId>com.acme.demo-plugin</groupId>\n    <artifactId>demo-plugin</artifactId>"),
+                pluginPom);
+        assertTrue(pluginPom.contains("<name>Demo \"Plugin\"</name>"), pluginPom);
+        assertTrue(pluginPom.contains("<artifactId>demo</artifactId>\n            <version>${project.version}</version>"),
+                "the plugin depends on its library: " + pluginPom);
+        assertFalse(pluginPom.contains("greeter"), pluginPom);
+        assertTrue(pluginPom.contains("<botmaker.plugin>com.acme.demo.plugin.DemoPlugin</botmaker.plugin>"),
+                "the pom names the renamed class: " + pluginPom);
+    }
+
+    @Test
+    void the_modules_are_named_from_the_repository() {
+        PluginTemplate.Answers plain = new PluginTemplate.Answers("com.acme", "discord-notifier", "0.1.0", PACKAGE,
+                "Discord", "Discord", false, Optional.empty());
+        assertEquals("discord-notifier", plain.library());
+        assertEquals("discord-notifier-plugin", plain.plugin());
+        assertEquals("com.acme.discord-notifier", plain.moduleGroup());
+        assertEquals("demo", answers(Optional.empty()).library());
     }
 
     /** {@code --minimal}: the plugin class and its test in place of the example, the pom and the files kept. */
@@ -118,12 +151,15 @@ class PluginTemplateTest {
         try (InputStream template = PluginTemplate.bundled()) {
             PluginTemplate.write(template, project, answers(Optional.empty(), true));
         }
-        List<String> sources = files(project.resolve("src")).stream()
-                .map(f -> project.relativize(f).toString().replace(File.separatorChar, '/')).sorted().toList();
-        assertEquals(List.of("src/main/java/com/acme/demo/plugin/DemoPlugin.java",
-                "src/test/java/com/acme/demo/plugin/DemoPluginTest.java"), sources);
+        List<String> sources = files(project).stream()
+                .map(f -> project.relativize(f).toString().replace(File.separatorChar, '/'))
+                .filter(f -> f.contains("/src/")).sorted().toList();
+        assertEquals(List.of("demo-plugin/src/main/java/com/acme/demo/plugin/DemoPlugin.java",
+                "demo-plugin/src/test/java/com/acme/demo/plugin/DemoPluginTest.java",
+                "demo/src/main/java/com/acme/demo/api/package-info.java"), sources);
         assertTrue(Files.readString(project.resolve("README.md")).contains("--minimal"), "the minimal README");
-        for (String kept : List.of("pom.xml", "CHANGELOG.md", "icon.png", "DECLARE.md", ".gitignore")) {
+        for (String kept : List.of("pom.xml", "demo/pom.xml", "demo-plugin/pom.xml", "CHANGELOG.md", "icon.png",
+                "DECLARE.md", ".gitignore")) {
             assertTrue(Files.isRegularFile(project.resolve(kept)), kept);
         }
         assertFalse(Files.exists(project.resolve("minimal")));
@@ -163,32 +199,37 @@ class PluginTemplateTest {
             PluginTemplate.write(template, project, answers(Optional.empty(), minimal));
         }
         // target/classes: the loader reads the module's pom two levels up, as `plugin validate` does.
-        Path classes = Files.createDirectories(project.resolve("target/classes"));
+        Path module = project.resolve("demo-plugin");
+        Path libraryClasses = Files.createDirectories(project.resolve("demo/target/classes"));
+        Path classes = Files.createDirectories(module.resolve("target/classes"));
 
-        // ---- it compiles ------------------------------------------------------------------------------
-        String classpath = System.getProperty("java.class.path") + File.pathSeparator + toolkitClasses;
-        assertEquals(0, javac(javac, classpath, classes, project.resolve("src/main/java")),
+        // ---- it compiles, the library first -----------------------------------------------------------
+        String base = System.getProperty("java.class.path") + File.pathSeparator + toolkitClasses;
+        assertEquals(0, javac(javac, base, libraryClasses, project.resolve("demo/src/main/java")),
+                "the example library, renamed, no longer compiles against this contract");
+        String classpath = base + File.pathSeparator + libraryClasses;
+        assertEquals(0, javac(javac, classpath, classes, module.resolve("src/main/java")),
                 "the example plugin, renamed, no longer compiles against this toolkit");
 
         // ---- and so does its test, the first thing an author runs ------------------------------------
         // Compiled, not run: running it wants a JUnit launcher, and the example's own build runs it.
-        Path testClasses = Files.createDirectories(project.resolve("target/test-classes"));
+        Path testClasses = Files.createDirectories(module.resolve("target/test-classes"));
         assertEquals(0, javac(javac, classpath + File.pathSeparator + classes, testClasses,
-                project.resolve("src/test/java")), "the example's own test, renamed, no longer compiles");
+                module.resolve("src/test/java")), "the example's own test, renamed, no longer compiles");
 
         // ---- a host loads it --------------------------------------------------------------------------
-        List<Path> pluginClasspath = List.of(classes, toolkitClasses);
+        List<Path> pluginClasspath = List.of(classes, libraryClasses, toolkitClasses);
         try (PluginLoader loaded = PluginLoader.open(pluginClasspath.stream().map(Path::toString).toList())) {
             assertNotNull(loaded, "PluginLoader found no plugin on the copy's own classpath");
             assertEquals(1, loaded.plugins().size());
             LoadedPlugin plugin = loaded.plugins().getFirst();
-            assertEquals(new PluginCoordinate("com.acme", "demo-plugin"), plugin.coordinate());
+            assertEquals(new PluginCoordinate("com.acme.demo-plugin", "demo-plugin"), plugin.coordinate());
             assertEquals(PLUGIN_NAME, plugin.name());
         }
 
         // ---- and the gate that decides a pull request passes it ---------------------------------------
         List<CheckResult> results = PluginValidator.validate(
-                PluginSubject.local(pluginClasspath, project.resolve("pom.xml")));
+                PluginSubject.local(pluginClasspath, module.resolve("pom.xml")));
 
         assertTrue(PluginValidator.passed(results), () -> "a freshly made plugin fails the registry's own gate: "
                 + results.stream().filter(CheckResult::failed).map(r -> r.check().id() + " " + r.detail()).toList());
@@ -206,32 +247,47 @@ class PluginTemplateTest {
     /** A template that lost an anchor is refused, not copied half-renamed. */
     @Test
     void a_template_without_its_anchors_is_refused(@TempDir Path work) throws IOException {
+        String source = "greeter-plugin/src/main/java/com/example/greetings/plugin/ExamplePlugin.java";
         String plugin = "package com.example.greetings.plugin;\nclass ExamplePlugin { }\n";
+        String region = "    <!-- botmaker plugin new: %s -->\n    <x/>\n    <!-- /botmaker plugin new -->\n";
         String pom = "<project>\n    <parent>\n        <groupId>com.github.BotMakerDev</groupId>\n"
                 + "        <artifactId>botmaker-plugin-parent</artifactId>\n        <version>1</version>\n"
-                + "    </parent>\n    <!-- botmaker plugin new: coordinates -->\n    <groupId>x</groupId>\n"
-                + "    <!-- /botmaker plugin new -->\n    <properties>\n"
+                + "    </parent>\n" + region.formatted("coordinates") + region.formatted("modules") + "</project>\n";
+        String library = "<project>\n" + region.formatted("coordinates") + "</project>\n";
+        String pluginPom = "<project>\n" + region.formatted("coordinates") + "    <properties>\n"
                 + "        <botmaker.plugin>com.example.greetings.plugin.ExamplePlugin</botmaker.plugin>\n"
-                + "    </properties>\n</project>\n";
+                + "    </properties>\n" + region.formatted("library") + "</project>\n";
 
         IllegalStateException noDrop = assertThrows(IllegalStateException.class, () -> PluginTemplate.write(
-                zip("pom.xml", pom, "src/main/java/com/example/greetings/plugin/ExamplePlugin.java", plugin),
+                zip("pom.xml", pom, "greeter/pom.xml", library, "greeter-plugin/pom.xml", pluginPom, source, plugin),
                 work.resolve("a"), answers(Optional.empty())));
         assertTrue(noDrop.getMessage().contains("no region marked drop"), noDrop.getMessage());
 
-        String complete = pom.replace("</project>",
-                "    <!-- botmaker plugin new: drop -->\n    <!-- /botmaker plugin new -->\n</project>");
-        IllegalStateException noClass = assertThrows(IllegalStateException.class, () -> PluginTemplate.write(
-                zip("pom.xml", complete.replaceAll("\\s*<botmaker\\.plugin>.*</botmaker\\.plugin>", ""),
-                        "src/main/java/com/example/greetings/plugin/ExamplePlugin.java", plugin),
+        String complete = pom.replace("</project>", region.formatted("drop") + "</project>");
+        IllegalStateException noLibrary = assertThrows(IllegalStateException.class, () -> PluginTemplate.write(
+                zip("pom.xml", complete, "greeter/pom.xml", library, "greeter-plugin/pom.xml",
+                        pluginPom.replace(region.formatted("library"), ""), source, plugin),
                 work.resolve("b"), answers(Optional.empty())));
+        assertTrue(noLibrary.getMessage().contains("greeter-plugin/pom.xml has no region marked library"),
+                noLibrary.getMessage());
+
+        IllegalStateException noClass = assertThrows(IllegalStateException.class, () -> PluginTemplate.write(
+                zip("pom.xml", complete, "greeter/pom.xml", library, "greeter-plugin/pom.xml",
+                        pluginPom.replaceAll("\\s*<botmaker\\.plugin>.*</botmaker\\.plugin>", ""), source, plugin),
+                work.resolve("c"), answers(Optional.empty())));
         assertTrue(noClass.getMessage().contains("sets no botmaker.plugin"), noClass.getMessage());
 
         IllegalStateException elsewhere = assertThrows(IllegalStateException.class, () -> PluginTemplate.write(
-                zip("pom.xml", complete.replace("com.example.greetings.plugin.ExamplePlugin", "org.other.Plugin"),
-                        "src/main/java/com/example/greetings/plugin/ExamplePlugin.java", plugin),
-                work.resolve("c"), answers(Optional.empty())));
+                zip("pom.xml", complete, "greeter/pom.xml", library, "greeter-plugin/pom.xml",
+                        pluginPom.replace("com.example.greetings.plugin.ExamplePlugin", "org.other.Plugin"),
+                        source, plugin),
+                work.resolve("d"), answers(Optional.empty())));
         assertTrue(elsewhere.getMessage().contains("is not in com.example.greetings"), elsewhere.getMessage());
+
+        IllegalStateException noModule = assertThrows(IllegalStateException.class, () -> PluginTemplate.write(
+                zip("pom.xml", complete, "greeter-plugin/pom.xml", pluginPom, source, plugin),
+                work.resolve("e"), answers(Optional.empty())));
+        assertTrue(noModule.getMessage().contains("no greeter/pom.xml"), noModule.getMessage());
     }
 
     @Test

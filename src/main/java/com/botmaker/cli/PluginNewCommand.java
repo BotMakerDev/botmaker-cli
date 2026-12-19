@@ -44,7 +44,9 @@ final class PluginNewCommand implements Callable<Integer> {
     private PluginCommand parent;
 
     @Parameters(index = "0", paramLabel = "<artifact-id>",
-            description = "The Maven artifact id, and the directory name. e.g. discord-notifier")
+            description = "The repository's name, its pom's artifact id and the directory name; the modules are "
+                    + "<name> (the library) and <name>-plugin (the plugin), less a trailing -plugin. "
+                    + "e.g. discord-notifier")
     private String name;
 
     /**
@@ -124,8 +126,10 @@ final class PluginNewCommand implements Callable<Integer> {
             made = PluginTemplate.write(template, target, answers);
         }
         JitpackFiles.write(target, JitpackFiles.bundled());
-        console.out("Created " + target + " as " + group + ":" + name + " (" + PluginTemplate.PARENT + " "
-                + made.parentVersion() + "), for the repository " + account + "/" + name);
+        console.out("Created " + target + " (" + PluginTemplate.PARENT + " " + made.parentVersion()
+                + "), for the repository " + account + "/" + name);
+        console.out("  The library is the module " + answers.library() + ", the plugin " + answers.plugin() + ", "
+                + made.coordinate() + ".");
         console.out("  The plugin class is " + made.pluginClass() + ".");
         if (made.parentVersion().endsWith("-SNAPSHOT")) {
             console.out("  A -SNAPSHOT parent resolves from this computer's ~/.m2 only: run `mvn install` in the "

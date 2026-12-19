@@ -119,6 +119,7 @@ public final class PluginValidator {
                     Check.PALETTE, Check.TYPES, Check.MANAGED, Check.EDITORS, Check.PICKERS)) {
                 results.add(CheckResult.skip(check, "the classpath did not resolve"));
             }
+            results.add(NameCheck.run(subject));
             results.add(checkPomScopes(subject));
             results.add(checkPluginDeps(subject));
             results.add(CheckResult.skip(Check.PLUGIN_FILES, "the classpath did not resolve"));
@@ -158,6 +159,7 @@ public final class PluginValidator {
             }
         }
 
+        results.add(NameCheck.run(subject));
         results.add(checkPomScopes(subject));
         results.add(checkPluginDeps(subject));
         results.add(checkPluginFiles(subject));

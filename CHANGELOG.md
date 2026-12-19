@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A plugin's artifactId ends in `-plugin`** (2026-12-19, the naming standard): `plugin validate` refuses one that
+  does not, in a new `name` check, and says to name the module `<name>-plugin` (its library `<name>`) and to set
+  `botmaker.plugin.formerly` so bots follow the rename. `botmaker plugin new` writes the standard: a repository pom
+  holding the version and two modules, the library `<name>` and the plugin `<name>-plugin`, each at JitPack's module
+  coordinate `com.github.<owner>.<repo>:<module>` (`<name>` is the given artifactId less a trailing `-plugin`).
+
 - **A plugin may be one module of its repository** (2026-12-19, plan `2026-12-19-sdk-split.md`): a repository whose
   root pom is not the plugin has it in the one module whose pom sets `botmaker.plugin` (`project.PluginModules`). The
   catalog entry stays `{repo, releases}`: its check, pins, index and publish read that module's pom under the root's
