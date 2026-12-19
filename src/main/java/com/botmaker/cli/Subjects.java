@@ -15,7 +15,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -90,7 +92,8 @@ public final class Subjects {
                 : tags.get().isEmpty() && shallow
                 ? LastRelease.unknown(dir.toAbsolutePath() + " is a shallow clone with no tags: fetch them"
                         + " (`git fetch --tags --unshallow`) to compare with the last release")
-                : lastRelease(self.groupId(), self.artifactId(), self.version(), tags.get());
+                : lastRelease(self.groupId(), self.artifactId(), self.version(), tags.get(), pom,
+                        libraryNow(given, dir, pom, classpath));
         return PluginSubject.local(classpath, pom).after(last);
     }
 
@@ -126,12 +129,102 @@ public final class Subjects {
     private static final Pattern VERSION = Pattern.compile("v?(\\d+)\\.(\\d+)\\.(\\d+)(-SNAPSHOT)?");
 
     private LastRelease lastRelease(String groupId, String artifactId, String version,
-                                    Optional<List<String>> tags) throws IOException {
+                                    Optional<List<String>> tags, Path pom, Path libraryNow) throws IOException {
         if (tags.isEmpty()) {
             return LastRelease.unknown("no list of " + groupId + ":" + artifactId + "'s releases: it is not a JitPack"
                     + " coordinate of a GitHub repository, or GitHub did not answer");
         }
-        return lastRelease(groupId, artifactId, version, tags.get());
+        return lastRelease(groupId, artifactId, version, tags.get(), pom, libraryNow);
+    }
+
+    /** The library a plugin's artifactId names by the naming standard ({@value NameCheck#SUFFIX}); empty for none. */
+    private static Optional<String> libraryId(String artifactId) {
+        if (!artifactId.endsWith(NameCheck.SUFFIX) || artifactId.length() == NameCheck.SUFFIX.length()) {
+            return Optional.empty();
+        }
+        return Optional.of(artifactId.substring(0, artifactId.length() - NameCheck.SUFFIX.length()));
+    }
+
+    /** The library's groupId as {@code pom} names it, the plugin's own when written as a property or with no pom. */
+    private static String libraryGroup(Path pom, String libraryId, String own) throws IOException {
+        if (pom == null) return own;
+        return Poms.dependencies(pom).stream().filter(d -> d.artifactId().equals(libraryId))
+                .map(Poms.Dependency::groupId).filter(g -> g != null && !g.isEmpty() && !g.contains("${"))
+                .findFirst().orElse(own);
+    }
+
+    /**
+     * The library the build pins now: a sibling module's {@code target/classes} when {@code dir} is one module of an
+     * aggregator that lists the library too (the classpath resolved for the module alone names the local repository's
+     * jar, older than the sibling's build), else the classpath's entry for it; {@code null} for none.
+     */
+    private static Path libraryNow(Path given, Path dir, Path pom, List<Path> classpath) throws IOException {
+        Poms.Dependency self = Poms.coordinate(pom);
+        Optional<String> libraryId = libraryId(self.artifactId());
+        if (libraryId.isEmpty()) return null;
+        String group = libraryGroup(pom, libraryId.get(), self.groupId());
+        Path module = dir.toAbsolutePath().normalize();
+        Path parent = module.getParent();
+        // Only when the compile ran from the aggregator: given the module alone, the sibling was not built with it.
+        if (parent != null && parent.equals(given.toAbsolutePath().normalize())) {
+            for (String sibling : Poms.modules(parent.resolve("pom.xml"))) {
+                Path classes = parent.resolve(sibling).normalize().resolve("target/classes");
+                if (Files.isDirectory(classes) && isLibrary(classes, group, libraryId.get())) return classes;
+            }
+        }
+        return libraryEntry(self.groupId(), self.artifactId(), pom, classpath);
+    }
+
+    /** The classpath's entry for the library {@code artifactId} names by the naming standard; {@code null} for none. */
+    private static Path libraryEntry(String groupId, String artifactId, Path pom, List<Path> classpath)
+            throws IOException {
+        Optional<String> libraryId = libraryId(artifactId);
+        if (libraryId.isEmpty()) return null;
+        String group = libraryGroup(pom, libraryId.get(), groupId);
+        for (Path entry : classpath) {
+            if (isLibrary(entry, group, libraryId.get())) return entry;
+        }
+        return null;
+    }
+
+    /**
+     * The library the last release pinned beside the one the build pins now ({@code now}): its pom's dependency on the
+     * library by the naming standard, its version as that pom writes it ({@code ${project.version}} the release's own),
+     * fetched as any coordinate is. {@code null} when the plugin names no library so.
+     */
+    private LastRelease.Library pinned(Path work, String groupId, String artifactId, String last, Path pom, Path now)
+            throws IOException {
+        Optional<String> libraryId = libraryId(artifactId);
+        if (libraryId.isEmpty()) return null;
+        String group = libraryGroup(pom, libraryId.get(), groupId);
+        String name = group + ":" + libraryId.get();
+        if (now == null) return LastRelease.Library.unknown(name, "the build's classpath has no " + name);
+        Path released = fetched(work, groupId + ":" + artifactId + ":" + last, "pom",
+                artifactId + "-" + last + ".pom");
+        if (released == null) {
+            return LastRelease.Library.unknown(name, "could not fetch the pom of " + last + ", to read the " + name
+                    + " it pinned");
+        }
+        Optional<Poms.Dependency> dependency = Poms.dependencies(released).stream()
+                .filter(d -> d.artifactId().equals(libraryId.get())).findFirst();
+        if (dependency.isEmpty()) return LastRelease.Library.of(name, null, now);
+        Map<String, String> properties = new HashMap<>(Poms.properties(released));
+        properties.put("project.version", last);
+        String version = Poms.interpolate(dependency.get().version(), properties);
+        if (version.isBlank() || version.contains("${")) {
+            return LastRelease.Library.unknown(name, last + "'s pom pins " + name + " at '"
+                    + dependency.get().version() + "', a version it does not write out");
+        }
+        // The group as that release named it: a library may have moved coordinate since.
+        String then = Poms.interpolate(dependency.get().groupId(), properties);
+        String coordinate = (then.isBlank() || then.contains("${") ? group : then) + ":" + libraryId.get() + ":"
+                + version;
+        console.step("Fetching " + coordinate + ", the library " + last + " pinned…");
+        Path jar = fetched(work, coordinate, "jar", libraryId.get() + "-" + version + ".jar");
+        return jar == null
+                ? LastRelease.Library.unknown(name, "could not fetch " + coordinate + ", the library " + last
+                        + " pinned, to compare with")
+                : LastRelease.Library.of(name, jar, now);
     }
 
     /**
@@ -139,8 +232,8 @@ public final class Subjects {
      * {@code X.Y.Z}), its jar and sources jar fetched as any coordinate is, into a temporary folder deleted when this
      * process ends. None when no tag is a version.
      */
-    LastRelease lastRelease(String groupId, String artifactId, String version, List<String> tags)
-            throws IOException {
+    LastRelease lastRelease(String groupId, String artifactId, String version, List<String> tags, Path pom,
+                            Path libraryNow) throws IOException {
         String last = previous(tags, version);
         if (last == null) return LastRelease.none();
         String coordinate = groupId + ":" + artifactId + ":" + last;
@@ -154,7 +247,7 @@ public final class Subjects {
             return LastRelease.unknown("could not fetch " + coordinate + ", the last release, to compare with");
         }
         return LastRelease.of(last, jar, fetched(work, coordinate, "jar:sources", artifactId + "-" + last
-                + "-sources.jar"));
+                + "-sources.jar")).pinning(pinned(work, groupId, artifactId, last, pom, libraryNow));
     }
 
     private Path fetched(Path work, String coordinate, String kind, String file) throws IOException {
@@ -245,7 +338,8 @@ public final class Subjects {
             published = null;
         }
         return new PluginSubject(classpath, published, null,
-                lastRelease(parts[0], parts[1], parts[2], publishedTags(work, parts[0], parts[1])));
+                lastRelease(parts[0], parts[1], parts[2], publishedTags(work, parts[0], parts[1]), published,
+                        libraryEntry(parts[0], parts[1], published, classpath)));
     }
 
 
@@ -281,16 +375,12 @@ public final class Subjects {
             throw new IOException("no pom.xml in " + dir.toAbsolutePath() + " — point `botmaker plugin check` at a"
                     + " plugin project");
         }
-        String artifactId = Poms.coordinate(pom).artifactId();
-        if (!artifactId.endsWith(NameCheck.SUFFIX) || artifactId.length() == NameCheck.SUFFIX.length()) {
-            throw new IOException("'" + artifactId + "' does not end in " + NameCheck.SUFFIX + ": the engine finds a"
-                    + " plugin's library by the naming standard, a library <name> and its plugin <name>-plugin");
-        }
-        String libraryId = artifactId.substring(0, artifactId.length() - NameCheck.SUFFIX.length());
-        // The library's groupId as the plugin's pom names it, the plugin's own when written as a property.
-        String libraryGroup = Poms.dependencies(pom).stream().filter(d -> d.artifactId().equals(libraryId))
-                .map(Poms.Dependency::groupId).filter(g -> g != null && !g.contains("${")).findFirst()
-                .orElse(Poms.coordinate(pom).groupId());
+        Poms.Dependency self = Poms.coordinate(pom);
+        String artifactId = self.artifactId();
+        String libraryId = libraryId(artifactId).orElseThrow(() -> new IOException("'" + artifactId
+                + "' does not end in " + NameCheck.SUFFIX + ": the engine finds a plugin's library by the naming"
+                + " standard, a library <name> and its plugin <name>-plugin"));
+        String libraryGroup = libraryGroup(pom, libraryId, self.groupId());
         // Given the plugin module itself, the build still runs from the aggregator listing it: alone, Maven would read
         // the library from the local repository, a jar older than the sibling's sources.
         Path parent = dir.getParent();

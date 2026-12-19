@@ -124,6 +124,7 @@ public final class PluginValidator {
             results.add(CheckResult.skip(Check.PLUGIN_FILES, "the classpath did not resolve"));
             results.add(CheckResult.skip(Check.MIGRATIONS, "the classpath did not resolve"));
             results.add(CheckResult.skip(Check.REMOVALS, "the classpath did not resolve"));
+            results.add(CheckResult.skip(Check.LIBRARY_REMOVALS, "the classpath did not resolve"));
             return List.copyOf(results);
         }
         results.add(checkContractLinks(subject));
@@ -164,6 +165,7 @@ public final class PluginValidator {
         results.add(checkPluginFiles(subject));
         results.add(checkMigrations(subject));
         results.add(checkRemovals(subject));
+        results.add(checkLibraryRemovals(subject));
         return List.copyOf(results);
     }
 
@@ -1529,6 +1531,15 @@ public final class PluginValidator {
             return RemovalCheck.run(subject);
         } catch (RuntimeException | LinkageError unreadable) {
             return CheckResult.skip(Check.REMOVALS, "could not be read: " + unreadable);
+        }
+    }
+
+    /** {@link LibraryRemovalCheck}: anything it cannot read is a skip saying so, never a pass. */
+    private static CheckResult checkLibraryRemovals(PluginSubject subject) {
+        try {
+            return LibraryRemovalCheck.run(subject);
+        } catch (RuntimeException | LinkageError unreadable) {
+            return CheckResult.skip(Check.LIBRARY_REMOVALS, "could not be read: " + unreadable);
         }
     }
 

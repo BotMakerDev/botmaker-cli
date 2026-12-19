@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`plugin validate` checks the library's moves** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 8): the new
+  check `library-removals` compares the library jar the plugin's last release pinned (read from that release's pom)
+  with the one the build pins now, a sibling module's fresh `target/classes` first. A public type or member gone, or a
+  method whose parameters changed, needs a `@Migrate` rule in the plugin (`name = "…"` when its type is gone), or the
+  pom's `<botmaker.removed>` listing the type gone; otherwise the check fails. A return type alone changed, or a member
+  moved to a supertype, is not gone.
 - **`botmaker plugin fix`** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 7): writes the fix of each gap
   `plugin check` lists, or of each `--gap <member>`, through JDT trees: a factory gets a part,
   `ComponentType.part(Owner.class).writtenAs(Owner::factory)`, in the `TypeHolder`'s `components()`; a member named

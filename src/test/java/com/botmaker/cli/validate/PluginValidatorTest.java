@@ -656,6 +656,122 @@ class PluginValidatorTest {
     }
 
     // ------------------------------------------------------------------------------------------------
+    // the library's moves
+    // ------------------------------------------------------------------------------------------------
+
+    /** The library {@code g:greeter} as the last release pinned it. */
+    private static final String LIBRARY_THEN = """
+            package g;
+            public final class Greeting {
+                public static String hello(String who) { return who; }
+                public static String gone(String who) { return who; }
+                public static String shaped(String who) { return who; }
+            }
+            """;
+
+    /** {@link #LIBRARY_THEN} with {@code gone} removed and {@code shaped} given a second parameter. */
+    private static final String LIBRARY_MOVED = """
+            package g;
+            public final class Greeting {
+                public static String hello(String who) { return who; }
+                public static String shaped(String who, int times) { return who.repeat(times); }
+            }
+            """;
+
+    /**
+     * A plugin built against the library compiled from {@code now}, its last release pinning the one compiled from
+     * {@code then}; {@code sources} beside {@link #PLUGIN_APART} and {@link #GOOD_API}.
+     */
+    private static PluginSubject pinning(Path dir, String pom, List<String> then, String now, String... sources)
+            throws IOException {
+        Path before = compile(dir.resolve("library-then"), then.toArray(String[]::new));
+        Path after = compile(dir.resolve("library-now"), now);
+        List<String> all = new ArrayList<>(List.of(PLUGIN_APART, GOOD_API));
+        all.addAll(List.of(sources));
+        Path classes = compileWith(dir.resolve("plugin"), List.of(after), all.toArray(String[]::new));
+        List<Path> classpath = new ArrayList<>(declare(classes, "p.plugin.GoodPlugin"));
+        classpath.add(after);
+        Path pomFile = Files.writeString(dir.resolve("plugin/pom.xml"), pom);
+        return PluginSubject.local(classpath, pomFile).after(LastRelease.of("v0.1.0", classes, null)
+                .pinning(LastRelease.Library.of("g:greeter", before, after)));
+    }
+
+    @Test
+    void an_unchanged_library_passes(@TempDir Path dir) throws IOException {
+        CheckResult library = result(PluginValidator.validate(pinning(dir, GOOD_POM, List.of(LIBRARY_THEN),
+                LIBRARY_THEN)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.PASS, library.status(), library::toString);
+    }
+
+    @Test
+    void a_library_member_removed_or_reshaped_needs_a_rule_in_the_plugin(@TempDir Path dir) throws IOException {
+        CheckResult bare = result(PluginValidator.validate(pinning(dir.resolve("a"), GOOD_POM,
+                List.of(LIBRARY_THEN), LIBRARY_MOVED)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.FAIL, bare.status(), bare::toString);
+        assertEquals(2, bare.detail().size(), bare::toString);
+        assertTrue(bare.detail().stream().anyMatch(line -> line.startsWith("g.Greeting#gone(String) is gone from"
+                + " g:greeter since v0.1.0, and the plugin has no @Migrate rule for it")), bare::toString);
+        assertTrue(bare.detail().stream().anyMatch(line -> line.startsWith("g.Greeting#shaped(String) is gone")),
+                bare::toString);
+
+        String rules = """
+                package p.plugin;
+                import com.botmaker.plugin.api.meta.Migrate;
+                import g.Greeting;
+                public final class Migrations {
+                    @Migrate(Greeting.class) static String gone(String who) { return Greeting.hello(who); }
+                    @Migrate(Greeting.class) static String shaped(String who) { return Greeting.shaped(who, 1); }
+                }
+                """;
+        CheckResult ruled = result(PluginValidator.validate(pinning(dir.resolve("b"), GOOD_POM,
+                List.of(LIBRARY_THEN), LIBRARY_MOVED, rules)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.PASS, ruled.status(), ruled::toString);
+    }
+
+    @Test
+    void a_library_type_listed_as_removed_passes_and_its_listing_is_not_stale(@TempDir Path dir) throws IOException {
+        String farewell = """
+                package g;
+                public final class Farewell { public static String bye() { return "bye"; } }
+                """;
+        String listing = GOOD_POM.replace("<dependencies>",
+                "<properties><botmaker.removed>g.Farewell</botmaker.removed></properties><dependencies>");
+        List<CheckResult> results = PluginValidator.validate(pinning(dir.resolve("a"), listing,
+                List.of(LIBRARY_THEN, farewell), LIBRARY_THEN));
+        CheckResult library = result(results, Check.LIBRARY_REMOVALS);
+        assertEquals(Status.PASS, library.status(), library::toString);
+        CheckResult removals = result(results, Check.REMOVALS);
+        assertEquals(Status.PASS, removals.status(), removals::toString);
+
+        CheckResult unlisted = result(PluginValidator.validate(pinning(dir.resolve("b"), GOOD_POM,
+                List.of(LIBRARY_THEN, farewell), LIBRARY_THEN)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.FAIL, unlisted.status(), unlisted::toString);
+        assertEquals(1, unlisted.detail().size(), "a type gone is said once: " + unlisted);
+        assertTrue(unlisted.detail().getFirst().contains("@Migrate(name = \"g.Farewell\", kind = Migrate.Kind.TYPE)"),
+                unlisted::toString);
+
+        String rule = """
+                package p.plugin;
+                import com.botmaker.plugin.api.meta.Migrate;
+                public final class Migrations {
+                    @Migrate(name = "g.Farewell", kind = Migrate.Kind.TYPE) static String farewell() { return "bye"; }
+                }
+                """;
+        CheckResult ruled = result(PluginValidator.validate(pinning(dir.resolve("c"), GOOD_POM,
+                List.of(LIBRARY_THEN, farewell), LIBRARY_THEN, rule)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.PASS, ruled.status(), ruled::toString);
+    }
+
+    @Test
+    void a_library_member_retyped_alone_is_not_gone(@TempDir Path dir) throws IOException {
+        String retyped = LIBRARY_THEN.replace("public static String hello(String who) { return who; }",
+                "public static CharSequence hello(String who) { return who; }");
+        CheckResult library = result(PluginValidator.validate(pinning(dir, GOOD_POM, List.of(LIBRARY_THEN),
+                retyped)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.PASS, library.status(), library::toString);
+    }
+
+    // ------------------------------------------------------------------------------------------------
     // palette
     // ------------------------------------------------------------------------------------------------
 

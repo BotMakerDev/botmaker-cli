@@ -118,7 +118,14 @@ public enum Check {
      * Nothing a bot could name in the plugin's last release is gone unless that release announced it, or the pom's
      * {@code botmaker.removed} lists it (2026-12-16, {@link RemovalCheck}).
      */
-    REMOVALS("removals", "Nothing the last release offered is gone unannounced");
+    REMOVALS("removals", "Nothing the last release offered is gone unannounced"),
+
+    /**
+     * Nothing a bot could name in the library the plugin's last release pinned is gone from the one it pins now, or
+     * reshaped, unless the plugin carries a {@code @Migrate} rule for it or the pom's {@code botmaker.removed} lists it
+     * (2026-12-19, {@link LibraryRemovalCheck}): the library is plain, so the plugin says what replaces its moves.
+     */
+    LIBRARY_REMOVALS("library-removals", "Nothing the library offered is gone without a rule in the plugin");
 
     private final String id;
     private final String title;

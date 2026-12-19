@@ -88,7 +88,14 @@ final class RemovalCheck {
                         + " it in the pom's <" + REMOVED + "> to remove it so");
             }
         }
-        List<String> unused = listed.entrySet().stream().filter(e -> !e.getValue())
+        // A listing of a library type gone is LibraryRemovalCheck's: it removes something, from the library.
+        for (Element element : LibraryRemovalCheck.gone(subject)) {
+            String names = listing(element, listed.keySet());
+            if (names != null) listed.put(names, true);
+        }
+        // The library's two jars not had: a listing may be of one of its types, so none is called stale.
+        boolean unread = last.library() != null && last.library().missing() != null;
+        List<String> unused = unread ? List.of() : listed.entrySet().stream().filter(e -> !e.getValue())
                 .map(e -> "<" + REMOVED + "> names " + e.getKey() + ", which removes nothing since " + last.version()
                         + ": take it out").toList();
         if (!open.isEmpty()) {
