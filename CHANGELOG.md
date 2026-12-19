@@ -15,6 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The plugin engine's model** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 5): `engine.PluginModel` reads
+  a plugin module beside its library, the library's public surface by ClassGraph and the module's sources by
+  `botmaker-java`'s bound parser, and lists what the glue does not say as typed `Gap`s: a factory with no shape, a
+  chain step of an undeclared type no glue reaches, a type a bot builds that no `PluginType` declares, an overload
+  named nowhere while its siblings are, a type with static methods the palette neither offers nor hides. A member
+  named through a supertype counts. No command serves it yet (`plugin check` is next).
+
 - **A plugin's artifactId ends in `-plugin`** (2026-12-19, the naming standard): `plugin validate` refuses one that
   does not, in a new `name` check, and says to name the module `<name>-plugin` (its library `<name>`) and to set
   `botmaker.plugin.formerly` so bots follow the rename. `botmaker plugin new` writes the standard: a repository pom
