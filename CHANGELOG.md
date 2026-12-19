@@ -9,6 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`GlueEdit.Fix` and `GlueEdit.AddFact`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 6): a window fixes
+  one gap (`fix <gap kind> <member>`, nothing written once the gap is gone) and adds a call fact
+  (`add-fact <kind> <type> <call>…`) by an edit, like the rest; `PluginView.TypeView` lists the type's library
+  members with their roles, and `Point.of(step, owner, calls)` builds a fact from a step's name.
+
 - **`NewPlugin`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 5): `plugin new <name> --owner <account>`'s
   copy with the command's defaults, for a host with no command line (Studio's *New plugin*); it refuses a name or an
   owner that is not one, and a folder that exists.

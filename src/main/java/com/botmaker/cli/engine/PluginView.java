@@ -3,6 +3,9 @@
 
 package com.botmaker.cli.engine;
 
+import com.botmaker.cli.engine.LibraryApi.LibraryMember;
+import com.botmaker.cli.engine.LibraryApi.LibraryType;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -47,11 +50,13 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
      * @param refs    the {@code Ref} constants of its members
      * @param facts   its call facts
      * @param palette the palette steps about it or its members
+     * @param members its public members in the library, with their roles; empty for a type only the glue names
      */
     public record TypeView(String name, List<Gap> gaps, List<GlueStep> shapes, List<GlueStep> refs,
-                           List<GlueStep> facts, List<GlueStep> palette) {
+                           List<GlueStep> facts, List<GlueStep> palette, List<LibraryMember> members) {
         public TypeView {
             Objects.requireNonNull(name, "name");
+            members = members == null ? List.of() : List.copyOf(members);
             gaps = gaps == null ? List.of() : List.copyOf(gaps);
             shapes = shapes == null ? List.of() : List.copyOf(shapes);
             refs = refs == null ? List.of() : List.copyOf(refs);
@@ -81,7 +86,8 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
         for (String name : names) {
             types.add(new TypeView(name, result.gaps().stream().filter(g -> g.member().owner().equals(name)).toList(),
                     of(steps, GlueKind.TYPES, name), of(steps, GlueKind.REFS, name),
-                    of(steps, GlueKind.CALL_FACTS, name), of(steps, GlueKind.PALETTE, name)));
+                    of(steps, GlueKind.CALL_FACTS, name), of(steps, GlueKind.PALETTE, name),
+                    model.type(name).map(LibraryType::members).orElse(List.of())));
         }
         types.sort(Comparator.comparing((TypeView t) -> t.gaps().isEmpty()).thenComparing(TypeView::name));
 

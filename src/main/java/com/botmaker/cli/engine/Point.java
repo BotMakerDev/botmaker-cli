@@ -60,6 +60,30 @@ public sealed interface Point {
         }
     }
 
+    /** The schema steps a point is, as {@link #step()} names them, in the order a window offers them. */
+    List<String> STEPS = List.of("exclusive", "after", "implies", "converts", "clearedOn");
+
+    /**
+     * The point {@code step} states on {@code owner}'s schema over {@code calls}, as a window builds one from what its
+     * view lists ({@code PluginView.TypeView.members}, a call fact's step).
+     *
+     * @throws IllegalArgumentException a step not in {@link #STEPS}, or calls a point of that step cannot take
+     */
+    static Point of(String step, String owner, List<LibraryMember> calls) {
+        if (calls.size() < 2 || step.equals("converts") && calls.size() != 2) {
+            throw new IllegalArgumentException("'" + step + "' takes " + (step.equals("converts") ? "two calls"
+                    : "two calls or more"));
+        }
+        return switch (step) {
+            case "exclusive" -> new Exclusive(owner, calls);
+            case "after" -> new After(owner, calls);
+            case "implies" -> new Implies(owner, calls);
+            case "converts" -> new Converts(owner, calls);
+            case "clearedOn" -> new ClearedOn(owner, calls);
+            default -> throw new IllegalArgumentException("no point step '" + step + "': steps " + STEPS);
+        };
+    }
+
     /** The words of {@code --point}, a kind, a type and its calls, as their names. */
     String KINDS = "exclusive, after, implies, converts, cleared-on";
 
@@ -73,7 +97,8 @@ public sealed interface Point {
         if (words.size() < 3) {
             throw new IllegalArgumentException("a point is <kind> <type> <call>…, kinds " + KINDS);
         }
-        String kind = words.getFirst();
+        // A shown edit prints the step's own name (clearedOn), so it reads back as the command's word.
+        String kind = words.getFirst().equals("clearedOn") ? "cleared-on" : words.getFirst();
         if (!List.of("exclusive", "after", "implies", "converts", "cleared-on").contains(kind)) {
             throw new IllegalArgumentException("no point '" + kind + "': kinds " + KINDS);
         }

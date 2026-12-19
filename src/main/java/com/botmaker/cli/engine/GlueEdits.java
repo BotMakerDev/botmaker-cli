@@ -271,6 +271,14 @@ public final class GlueEdits {
             case GlueEdit.AddShape add -> addShape(add.factory());
             case GlueEdit.RemoveShape remove -> removeShape(remove.factory());
             case GlueEdit.RemoveFact remove -> removeFact(remove.point());
+            case GlueEdit.AddFact add -> point(add.point());
+            case GlueEdit.Fix fix -> {
+                // A gap the model no longer has is fixed already: writing its fix again would repeat the step.
+                boolean open = model.gaps().stream().anyMatch(g -> g.kind() == fix.gap().kind()
+                        && g.member().equals(fix.gap().member()));
+                List<String> written = open ? fix(fix.gap()) : List.of();
+                yield written.isEmpty() ? Optional.empty() : Optional.of(String.join("; ", written));
+            }
             case GlueEdit.Dismiss dismiss -> dismiss(dismiss.member(), dismiss.reason());
             case GlueEdit.Undismiss undismiss -> dismiss(undismiss.member(), null);
         };

@@ -149,6 +149,9 @@ class PluginModelTest {
 
         Point other = Point.parse(List.of("cleared-on", "Greeting", "loudly",
                 "com.acme.demo.api.Greeting#times(I)Lcom/acme/demo/api/Greeting;"), example.model().library());
+        assertEquals(other, Point.parse(List.of("clearedOn", "Greeting", "loudly",
+                "com.acme.demo.api.Greeting#times(I)Lcom/acme/demo/api/Greeting;"), example.model().library()),
+                "the step's own name, as a shown edit prints it, reads back");
         GlueEdits third = GlueEdits.open(example.model());
         assertTrue(third.point(other).isPresent());
         third.write();
@@ -210,6 +213,23 @@ class PluginModelTest {
         IllegalStateException only = assertThrows(IllegalStateException.class, () -> refused.apply(
                 GlueEdit.parse(List.of("remove-shape", "Greeting::to"), example.model().library())));
         assertTrue(only.getMessage().contains("only shape"), only::getMessage);
+    }
+
+    @Test
+    void a_gap_fixed_and_a_fact_added_by_edit(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, PluginModelTest::grow);
+        assertTrue(unshaped(example, "world", "()"), () -> example.model().gaps().toString());
+        Gap world = example.model().gaps().stream()
+                .filter(g -> g.member().name().equals("world") && g.member().descriptor().startsWith("()"))
+                .findFirst().orElseThrow();
+
+        once(example, "fix " + world.kind().id() + " Greeting::world()", m -> !unshaped(example, "world", "()"));
+        String schema = once(example, "add-fact exclusive Greeting Greeting::times(I) loudly", m -> true);
+        assertTrue(schema.contains(".exclusive("), schema);
+
+        IllegalArgumentException kind = assertThrows(IllegalArgumentException.class,
+                () -> GlueEdit.parse(List.of("fix", "no-such", "Greeting"), example.model().library()));
+        assertTrue(kind.getMessage().contains("no gap kind"), kind::getMessage);
     }
 
     @Test
