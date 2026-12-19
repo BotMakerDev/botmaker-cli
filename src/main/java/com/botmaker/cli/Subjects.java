@@ -3,6 +3,7 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.project.PluginModules;
 import com.botmaker.cli.project.Poms;
 import com.botmaker.cli.validate.LastRelease;
 import com.botmaker.cli.validate.PluginSubject;
@@ -51,8 +52,11 @@ public final class Subjects {
      *
      * @param build whether to compile first. Compiling is the default because validating a stale
      *              {@code target/classes} answers a question about a build the author has already replaced
+     * @param given the working copy, or its root when the plugin is one module of it ({@link PluginModules}): that
+     *              module is the subject, built from the root so its sibling library is built with it
      */
-    PluginSubject fromDirectory(Path dir, boolean build) throws IOException {
+    PluginSubject fromDirectory(Path given, boolean build) throws IOException {
+        Path dir = PluginModules.local(given);
         Path pom = dir.resolve("pom.xml");
         if (!Files.isRegularFile(pom)) {
             throw new IOException("no pom.xml in " + dir.toAbsolutePath()
@@ -60,7 +64,7 @@ public final class Subjects {
         }
         if (build) {
             console.step("Compiling…");
-            Mvn.Result compiled = mvn.run(dir, "-q", "-DskipTests", "compile");
+            Mvn.Result compiled = mvn.run(given, "-q", "-DskipTests", "compile");
             if (!compiled.ok()) {
                 throw new IOException("the plugin does not compile:\n" + compiled.tail(20));
             }
@@ -93,12 +97,25 @@ public final class Subjects {
      * the groupId is not JitPack's {@code com.github.<owner>} or the repository did not answer.
      */
     private static Optional<List<String>> publishedTags(Path work, String groupId, String artifactId) {
-        if (!groupId.startsWith(JITPACK_GROUP)) return Optional.empty();
-        String url = "https://github.com/" + groupId.substring(JITPACK_GROUP.length()) + "/" + artifactId + ".git";
-        return Shell.capture(work, "git", "ls-remote", "--tags", "--refs", url).map(out -> out.lines()
+        Optional<String> url = repositoryUrl(groupId, artifactId);
+        if (url.isEmpty()) return Optional.empty();
+        return Shell.capture(work, "git", "ls-remote", "--tags", "--refs", url.get()).map(out -> out.lines()
                 .filter(line -> line.contains("refs/tags/"))
                 .map(line -> line.substring(line.indexOf("refs/tags/") + "refs/tags/".length()))
                 .toList());
+    }
+
+    /**
+     * The GitHub repository JitPack builds a coordinate from: {@code com.github.<owner>:<repo>} for a repository's
+     * one artifact, {@code com.github.<owner>.<repo>:<module>} for a module of a multi-module one (the SDK's
+     * {@code com.github.BotMakerDev.botmaker-sdk:sdk-plugin}, 2026-12-19). Empty when the groupId is not JitPack's.
+     */
+    static Optional<String> repositoryUrl(String groupId, String artifactId) {
+        if (!groupId.startsWith(JITPACK_GROUP)) return Optional.empty();
+        String[] parts = groupId.substring(JITPACK_GROUP.length()).split("\\.", 2);
+        if (parts[0].isEmpty()) return Optional.empty();
+        String repository = parts.length == 2 ? parts[1] : artifactId;
+        return Optional.of("https://github.com/" + parts[0] + "/" + repository + ".git");
     }
 
     private static final String JITPACK_GROUP = "com.github.";

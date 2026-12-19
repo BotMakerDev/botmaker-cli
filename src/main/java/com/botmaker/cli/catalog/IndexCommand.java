@@ -12,6 +12,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -82,8 +83,12 @@ public final class IndexCommand {
         Map<String, String> pluginRepos = new HashMap<>();
         for (Entry entry : entries) {
             if (entry instanceof PluginEntry plugin) {
-                facts.repo(plugin.repo()).ifPresent(repo -> pluginRepos.putIfAbsent(
-                        PomFacts.key("com.github." + repo.ownerLogin(), repo.name()), plugin.repo()));
+                facts.repo(plugin.repo()).ifPresent(repo -> {
+                    pluginRepos.putIfAbsent(PomFacts.key("com.github." + repo.ownerLogin(), repo.name()), plugin.repo());
+                    // A plugin that is a module of its repository (2026-12-19), as its newest release names it.
+                    String module = facts.pluginCoordinate(repo, plugin.newest().commit());
+                    pluginRepos.putIfAbsent(module.toLowerCase(Locale.ROOT), plugin.repo());
+                });
             }
         }
         DerivedFacts derived = PomFacts.read(entries, facts, pluginRepos);

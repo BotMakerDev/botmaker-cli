@@ -166,7 +166,7 @@ public final class Publish {
 
         Optional<ApprovedRelease> pinned;
         if (target.kind() == EntryPath.Kind.PLUGIN) {
-            String coordinate = facts.repo(repo).map(EntryFacts.Repo::coordinate)
+            String coordinate = facts.repo(repo).map(r -> facts.pluginCoordinate(r, tag))
                     .orElseThrow(() -> new Refusal(repo + " is not a public repository on GitHub."));
             built(coordinate, tag, listener);
             Checks.Result jar = checks.published(coordinate + ":" + tag, listener);

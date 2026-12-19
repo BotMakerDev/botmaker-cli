@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **A plugin may be one module of its repository** (2026-12-19, plan `2026-12-19-sdk-split.md`): a repository whose
+  root pom is not the plugin has it in the one module whose pom sets `botmaker.plugin` (`project.PluginModules`). The
+  catalog entry stays `{repo, releases}`: its check, pins, index and publish read that module's pom under the root's
+  properties, managed versions and parent, and name it by JitPack's module coordinate,
+  `com.github.<owner>.<repo>:<artifactId>`; a plugin row takes its newest release's. `plugin validate` and
+  `plugin publish` in the repository's folder build it from the root and check the module. A coordinate of that form
+  finds its repository's tags too (`Subjects.repositoryUrl`).
+
 - `botmaker plugin migrate` (2026-12-16) builds the plugin and lists each element deprecated for removal or gone since
   the last release, with how it stands: its own body, a rule, dropped, listed as removed, or open and why. On a terminal
   it offers, for each open one, to write its `@Migrate` rule's signature into the plugin's `Migrations` class (made

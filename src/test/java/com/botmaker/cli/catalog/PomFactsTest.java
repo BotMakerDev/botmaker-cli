@@ -98,6 +98,63 @@ class PomFactsTest {
                 .plugin(THING.repo(), "v1").minContractVersion());
     }
 
+    /**
+     * A repository of a library and its plugin (2026-12-19): the plugin is the one module whose pom sets
+     * {@code botmaker.plugin}, read under the root pom it names as parent, and JitPack serves it by module.
+     */
+    @Test
+    void a_plugin_module_is_read_under_its_repository_pom_and_named_by_module() {
+        FakeFacts poms = new FakeFacts().pom("somedev/thing", "v1", """
+                <project>
+                  <groupId>com.github.somedev</groupId><artifactId>thing</artifactId><packaging>pom</packaging>
+                  <parent><groupId>com.github.BotMakerDev</groupId><artifactId>botmaker-plugin-parent</artifactId>
+                    <version>v0.1.0</version><relativePath/></parent>
+                  <modules><module>thing</module><module>thing-plugin</module></modules>
+                  <properties><basics>v0.5.0</basics></properties>
+                  <dependencyManagement><dependencies>
+                    <dependency><groupId>com.github.BotMakerDev</groupId><artifactId>botmaker-plugin-basics</artifactId>
+                      <version>${basics}</version></dependency>
+                  </dependencies></dependencyManagement>
+                </project>
+                """)
+                .file("somedev/thing", "v1", "thing/pom.xml", "<project><artifactId>thing</artifactId></project>")
+                .file("somedev/thing", "v1", "thing-plugin/pom.xml", """
+                        <project>
+                          <artifactId>thing-plugin</artifactId><name>The Thing</name>
+                          <properties><botmaker.plugin>com.somedev.ThingPlugin</botmaker.plugin></properties>
+                          <dependencies>
+                            <dependency><groupId>com.github.BotMakerDev</groupId>
+                              <artifactId>botmaker-studio-api</artifactId></dependency>
+                            <dependency><groupId>com.github.BotMakerDev</groupId>
+                              <artifactId>botmaker-plugin-basics</artifactId></dependency>
+                          </dependencies>
+                        </project>
+                        """)
+                .pomAtRef("BotMakerDev/botmaker-plugin-parent", "v0.1.0",
+                        "<project><properties><botmaker.studioapi.version>v0.13.0</botmaker.studioapi.version>"
+                                + "</properties></project>");
+        Map<String, String> ids = Map.of(PomFacts.key("com.github.BotMakerDev", "botmaker-plugin-basics"),
+                "BotMakerDev/botmaker-plugin-basics");
+        DerivedFacts.PluginFacts facts = PomFacts.read(List.of(THING), poms, ids).plugin(THING.repo(), "v1");
+        assertEquals("The Thing", facts.name());
+        assertEquals("v0.13.0", facts.minContractVersion());
+        assertEquals(List.of(new DerivedFacts.Pin("BotMakerDev/botmaker-plugin-basics", "v0.5.0")), facts.plugins());
+        assertEquals("com.github.somedev.thing:thing-plugin", facts.coordinate());
+        assertEquals("com.github.somedev.thing:thing-plugin",
+                poms.repo("somedev/thing", 2, "A thing.", null).pluginCoordinate(
+                        poms.repo("somedev/thing").orElseThrow(), FakeFacts.commitOf("v1")));
+    }
+
+    /** A module pom that did not read leaves the release without facts, never read off the repository's pom. */
+    @Test
+    void a_repository_of_modules_whose_plugin_does_not_read_gives_no_facts() {
+        FakeFacts poms = new FakeFacts().pom("somedev/thing", "v1", """
+                <project><artifactId>thing</artifactId><name>Thing (repository)</name>
+                  <modules><module>thing-plugin</module></modules></project>
+                """);
+        assertTrue(PomFacts.read(List.of(THING), poms, IDS).plugins().isEmpty());
+    }
+
     @Test
     void a_bot_pom_gives_its_catalog_plugin_pins_ignoring_case() {
         FakeFacts poms = new FakeFacts().pom("somedev/firestone", "v1.2.0", """

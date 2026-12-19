@@ -3,8 +3,10 @@
 
 package com.botmaker.cli.catalog;
 
+import com.botmaker.cli.project.PluginModules;
 import com.botmaker.cli.project.Poms;
 import com.botmaker.cli.validate.PluginValidator;
+import com.botmaker.plugin.host.PluginPoms;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -30,6 +32,11 @@ public final class PomFacts {
     @FunctionalInterface
     public interface Source {
         Optional<String> pom(String repo, String ref);
+
+        /** Any other file of the repository at the ref, a module's pom; empty when there is none. */
+        default Optional<String> raw(String repo, String ref, String path) {
+            return Optional.empty();
+        }
     }
 
     /** Where {@code botmaker-plugin-parent} lives, and the property its dependencyManagement pins the contract by. */
@@ -59,7 +66,8 @@ public final class PomFacts {
                         // Read before the maps are touched: a pom that does not parse leaves no empty row.
                         switch (entry) {
                             case PluginEntry plugin -> {
-                                DerivedFacts.PluginFacts read = plugin(pom, plugin, pluginRepos, poms);
+                                DerivedFacts.PluginFacts read = plugin(pom, plugin, pluginRepos, poms,
+                                        release.commit());
                                 plugins.computeIfAbsent(plugin.repo(), k -> new HashMap<>()).put(release.tag(), read);
                             }
                             case BotEntry bot -> {
@@ -105,19 +113,59 @@ public final class PomFacts {
      * <p>A plugin on {@code botmaker-plugin-parent} declares the contract with no version: the parent's
      * {@code dependencyManagement} pins it as {@code ${botmaker.studioapi.version}}. That parent's pom is read at
      * the tag the plugin names, through {@code poms}, and the plugin's own properties override its own, as Maven does.
+     *
+     * <p>A plugin that is one module of its repository ({@link PluginModules}, 2026-12-19) is read off that module's
+     * pom at {@code ref}, under the root pom it names as its parent: the root's properties under its own, a
+     * dependency it declares with no version at the root's managed one, and the contract by the root's parent.
      */
-    static DerivedFacts.PluginFacts plugin(Path pom, PluginEntry entry, Map<String, String> pluginRepos, Source poms)
+    static DerivedFacts.PluginFacts plugin(Path pom, PluginEntry entry, Map<String, String> pluginRepos, Source poms,
+                                           String ref) throws IOException {
+        String rootText = Files.readString(pom);
+        Optional<PluginModules.Found> found = PluginModules.find(module -> module.isEmpty()
+                ? Optional.of(rootText) : poms.raw(entry.repo(), ref, module + "/pom.xml"));
+        // A repository of modules none of which reads as the plugin (one not fetched, or two declaring) gives no
+        // facts, never its root's: a row under the repository's coordinate would name a pom JitPack serves no jar of.
+        if (found.isEmpty() && !Poms.modules(pom).isEmpty()) {
+            throw new IOException("no one module of " + entry.repo() + " declares " + PluginPoms.PROPERTY);
+        }
+        if (found.isEmpty() || found.get().root()) return plugin(pom, pom, entry, pluginRepos, poms, null);
+        Optional<String> text = poms.raw(entry.repo(), ref, found.get().module() + "/pom.xml");
+        if (text.isEmpty()) throw new IOException(found.get().module() + "/pom.xml did not read twice");
+        Path module = Files.createTempFile("catalog-module-pom", ".xml");
+        try {
+            Files.writeString(module, text.get());
+            String[] slug = entry.repo().split("/", 2);
+            return plugin(module, pom, entry, pluginRepos, poms, found.get().coordinate(slug[0], slug[1]));
+        } finally {
+            Files.deleteIfExists(module);
+        }
+    }
+
+    /** The facts of {@code pom} under {@code root} ({@code pom} itself when it is the root). */
+    private static DerivedFacts.PluginFacts plugin(Path pom, Path root, PluginEntry entry,
+                                                   Map<String, String> pluginRepos, Source poms, String coordinate)
             throws IOException {
-        Map<String, String> properties = Poms.properties(pom);
+        boolean module = !pom.equals(root);
+        Map<String, String> properties = new HashMap<>();
+        if (module) properties.putAll(Poms.properties(root));
+        properties.putAll(Poms.properties(pom));
         String name = resolved(Poms.name(pom), properties).orElse(entry.name());
-        List<Poms.Dependency> declared = Poms.dependencies(pom);
+        List<Poms.Dependency> declared = module
+                ? withManaged(Poms.dependencies(pom), Poms.managed(root)) : Poms.dependencies(pom);
         Optional<Poms.Dependency> declaredContract =
                 Poms.find(declared, PluginValidator.CONTRACT_GROUP, PluginValidator.CONTRACT_ARTIFACT);
         String contract = (declaredContract.isPresent() && declaredContract.get().version().isBlank()
-                ? managedContract(pom, properties, poms)
+                ? managedContract(root, properties, poms)
                 : declaredContract.flatMap(d -> resolved(d.version(), properties))).orElse(null);
         return new DerivedFacts.PluginFacts(name, contract, editorDependencies(declared, properties),
-                pins(pom, pluginRepos));
+                pins(declared, properties, pluginRepos), coordinate);
+    }
+
+    /** {@code declared}, each one with no version at the version {@code managed} gives it. */
+    private static List<Poms.Dependency> withManaged(List<Poms.Dependency> declared, List<Poms.Dependency> managed) {
+        return declared.stream().map(d -> !d.version().isBlank() ? d : Poms.find(managed, d.groupId(), d.artifactId())
+                .map(m -> new Poms.Dependency(d.groupId(), d.artifactId(), m.version(), d.scope(), d.optional()))
+                .orElse(d)).toList();
     }
 
     /**
@@ -125,9 +173,13 @@ public final class PomFacts {
      * version stays as written, so the check and the builder refuse it by name.
      */
     public static List<DerivedFacts.Pin> pins(Path pom, Map<String, String> pluginRepos) throws IOException {
-        Map<String, String> properties = Poms.properties(pom);
+        return pins(Poms.dependencies(pom), Poms.properties(pom), pluginRepos);
+    }
+
+    private static List<DerivedFacts.Pin> pins(List<Poms.Dependency> declared, Map<String, String> properties,
+                                               Map<String, String> pluginRepos) {
         List<DerivedFacts.Pin> pins = new ArrayList<>();
-        for (Poms.Dependency dependency : Poms.dependencies(pom)) {
+        for (Poms.Dependency dependency : declared) {
             String repo = pluginRepos.get(key(dependency.groupId(), dependency.artifactId()));
             if (repo != null) {
                 pins.add(new DerivedFacts.Pin(repo, Poms.interpolate(dependency.version(), properties).trim()));

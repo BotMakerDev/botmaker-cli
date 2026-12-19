@@ -6,6 +6,7 @@ package com.botmaker.cli;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,5 +26,15 @@ class SubjectsTest {
     void a_first_release_has_none() {
         assertNull(Subjects.previous(TAGS, "1.0.0-SNAPSHOT"));
         assertNull(Subjects.previous(List.of(), "1.0.0"));
+    }
+
+    @Test
+    void a_coordinate_names_the_repository_jitpack_builds_it_from() {
+        assertEquals(Optional.of("https://github.com/BotMakerDev/botmaker-plugin-basics.git"),
+                Subjects.repositoryUrl("com.github.BotMakerDev", "botmaker-plugin-basics"));
+        assertEquals(Optional.of("https://github.com/BotMakerDev/botmaker-sdk.git"),
+                Subjects.repositoryUrl("com.github.BotMakerDev.botmaker-sdk", "sdk-plugin"));
+        assertEquals(Optional.empty(), Subjects.repositoryUrl("org.example", "thing"));
+        assertEquals(Optional.empty(), Subjects.repositoryUrl("com.github.", "thing"));
     }
 }

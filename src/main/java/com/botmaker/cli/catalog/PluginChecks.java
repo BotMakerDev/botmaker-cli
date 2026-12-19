@@ -42,8 +42,8 @@ public final class PluginChecks {
         if (repo.isEmpty()) {
             return List.of(Finding.error(path, entry.repo() + " is not a public repository on GitHub."));
         }
-        String coordinate = repo.get().coordinate();
         String tag = release.tag();
+        String coordinate = facts.pluginCoordinate(repo.get(), release.commit());
         if (!facts.jitpackServes(coordinate, tag)) {
             return List.of(Finding.error(path, "JitPack does not serve " + coordinate + ":" + tag
                     + ", which is what Studio resolves (or JitPack did not answer). Open https://jitpack.io/#"

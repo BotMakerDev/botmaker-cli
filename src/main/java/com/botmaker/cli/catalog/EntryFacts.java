@@ -4,6 +4,7 @@
 package com.botmaker.cli.catalog;
 
 import com.botmaker.cli.bmk.Central;
+import com.botmaker.cli.project.PluginModules;
 
 import java.util.List;
 import java.util.Map;
@@ -83,6 +84,23 @@ public interface EntryFacts {
 
     /** The repository, or empty when it is gone or private. */
     Optional<Repo> repo(String repo);
+
+    /**
+     * Which folder of {@code repo} at {@code ref} (a tag or a commit) is its plugin, read off its poms
+     * ({@link PluginModules}); empty when its root pom is the plugin, or nothing says.
+     */
+    default Optional<PluginModules.Found> pluginModule(String repo, String ref) {
+        return Optional.empty();
+    }
+
+    /**
+     * JitPack's coordinate (no version) for the plugin of {@code repo} at {@code ref}: its module's,
+     * {@code com.github.<owner>.<repo>:<artifactId>}, else the repository's own ({@link Repo#coordinate()}).
+     */
+    default String pluginCoordinate(Repo repo, String ref) {
+        return pluginModule(repo.slug(), ref).filter(f -> !f.root())
+                .map(f -> f.coordinate(repo.ownerLogin(), repo.name())).orElse(repo.coordinate());
+    }
 
     /** Whether JitPack serves {@code coordinate} (no version) at {@code tag}. */
     boolean jitpackServes(String coordinate, String tag);

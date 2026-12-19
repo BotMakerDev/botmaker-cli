@@ -3,6 +3,7 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.project.PluginModules;
 import com.botmaker.cli.project.Poms;
 import com.botmaker.cli.validate.PluginClasses;
 import com.botmaker.plugin.host.PluginPoms;
@@ -59,15 +60,17 @@ final class PluginDeclareCommand implements Callable<Integer> {
     @Override
     public Integer call() throws IOException {
         Console console = parent.main().console();
-        Path dir = Path.of(directory).toAbsolutePath().normalize();
-        Path pom = dir.resolve("pom.xml");
-        if (!Files.isRegularFile(pom)) {
-            console.error("no pom.xml in " + dir);
+        Path given = Path.of(directory).toAbsolutePath().normalize();
+        if (!Files.isRegularFile(given.resolve("pom.xml"))) {
+            console.error("no pom.xml in " + given);
             return 1;
         }
+        // The plugin module of a repository that is a library and its plugin (2026-12-19), else the folder itself.
+        Path dir = PluginModules.local(given);
+        Path pom = dir.resolve("pom.xml");
         // The plugin's own classes over its resolved classpath, as validate loads them: a supertype from the toolkit
         // resolves, so the class is found rather than skipped as unloadable.
-        List<Path> classpath = parent.main().subjects().fromDirectory(dir, !noBuild).classpath();
+        List<Path> classpath = parent.main().subjects().fromDirectory(given, !noBuild).classpath();
         Choice choice = choose(PluginClasses.declarable(classpath.getFirst(), classpath), className);
         if (choice instanceof Choice.Refused(String why)) {
             console.error(why);

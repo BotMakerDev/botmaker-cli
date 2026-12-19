@@ -69,6 +69,7 @@ public final class CatalogBuilder {
             Catalog.Plugin before = previousRow(previousPlugins, entry, pluginRepos);
             List<Catalog.Plugin.Release> releases = new ArrayList<>();
             String name = null;
+            String coordinate = null;
             for (ApprovedRelease release : entry.releases().reversed()) {
                 Optional<EntryFacts.Release> published = published(facts, entry.repo(), release.tag());
                 if (published.isEmpty()) continue;
@@ -78,7 +79,8 @@ public final class CatalogBuilder {
                         : Optional.empty();
                 if (jar == null && kept.isPresent()) {
                     jar = new DerivedFacts.PluginFacts(name == null ? before.name() : name,
-                            kept.get().minContractVersion(), kept.get().editorDependencies(), kept.get().plugins());
+                            kept.get().minContractVersion(), kept.get().editorDependencies(), kept.get().plugins(),
+                            before.coordinate());
                 }
                 if (jar == null) continue;
                 String refusal = refusal(jar);
@@ -87,13 +89,18 @@ public final class CatalogBuilder {
                     continue;
                 }
                 if (name == null) name = jar.name();
+                // The newest release's module (2026-12-19): a repository split into a library and its plugin moves
+                // its coordinate with the release that split it.
+                if (coordinate == null) {
+                    coordinate = jar.coordinate() != null ? jar.coordinate() : repo.get().coordinate();
+                }
                 releases.add(new Catalog.Plugin.Release(release.tag(), release.commit(), release.jarSha256(),
                         release.pomSha256(), jar.minContractVersion(), jar.editorDependencies(), jar.plugins(),
                         published.get().publishedAt(), release.yanked()));
             }
             if (releases.isEmpty()) continue;
             plugins.add(new Catalog.Plugin(entry.repo(), publishers.rankOf(repo.get().ownerId()),
-                    repo.get().coordinate(), name, repo.get().description(), repo.get().topics(),
+                    coordinate, name, repo.get().description(), repo.get().topics(),
                     repo.get().stars(), releases, releases.getFirst().publishedAt(), entry.formerly()));
         }
         plugins.sort(Comparator.comparing(p -> p.repo().toLowerCase(Locale.ROOT)));

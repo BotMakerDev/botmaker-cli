@@ -68,8 +68,16 @@ public final class Poms {
 
     /** Every dependency the file declares, in file order. Dependency management is not consulted. */
     public static List<Dependency> dependencies(Path pom) throws IOException {
-        Document doc = parse(pom);
-        Element deps = firstChild(doc.getDocumentElement(), "dependencies");
+        return dependencies(firstChild(parse(pom).getDocumentElement(), "dependencies"));
+    }
+
+    /** Every dependency the file's own {@code <dependencyManagement>} declares, in file order. */
+    public static List<Dependency> managed(Path pom) throws IOException {
+        Element management = firstChild(parse(pom).getDocumentElement(), "dependencyManagement");
+        return dependencies(management == null ? null : firstChild(management, "dependencies"));
+    }
+
+    private static List<Dependency> dependencies(Element deps) {
         if (deps == null) {
             return List.of();
         }
@@ -103,6 +111,16 @@ public final class Poms {
         Element parent = firstChild(parse(pom).getDocumentElement(), "parent");
         return parent == null ? Optional.empty() : Optional.of(new Dependency(text(parent, "groupId"),
                 text(parent, "artifactId"), text(parent, "version"), ""));
+    }
+
+    /** The {@code <modules>} an aggregator lists, each as written (a folder below the pom's); none for any other. */
+    public static List<String> modules(Path pom) throws IOException {
+        Element block = firstChild(parse(pom).getDocumentElement(), "modules");
+        if (block == null) {
+            return List.of();
+        }
+        return children(block, "module").stream().map(e -> e.getTextContent().trim())
+                .filter(m -> !m.isEmpty()).toList();
     }
 
     /** The project's own {@code <name>}, as declared; {@code ""} when it has none. */

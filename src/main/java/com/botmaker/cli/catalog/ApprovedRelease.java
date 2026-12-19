@@ -104,8 +104,9 @@ public record ApprovedRelease(String tag, String commit, String jarSha256, Strin
      */
     public static Optional<ApprovedRelease> pinPlugin(EntryFacts facts, String repo, String tag) {
         Optional<String> commit = facts.tagCommit(repo, tag);
-        Optional<String> coordinate = facts.repo(repo).map(EntryFacts.Repo::coordinate);
-        if (commit.isEmpty() || coordinate.isEmpty()) return Optional.empty();
+        if (commit.isEmpty()) return Optional.empty();
+        Optional<String> coordinate = facts.repo(repo).map(r -> facts.pluginCoordinate(r, commit.get()));
+        if (coordinate.isEmpty()) return Optional.empty();
         Optional<String> jar = facts.jitpackSha256(coordinate.get(), tag, EntryFacts.Artifact.JAR);
         Optional<String> pom = facts.jitpackSha256(coordinate.get(), tag, EntryFacts.Artifact.POM);
         if (jar.isEmpty() || pom.isEmpty()) return Optional.empty();

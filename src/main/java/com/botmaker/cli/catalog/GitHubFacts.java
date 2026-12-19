@@ -4,6 +4,7 @@
 package com.botmaker.cli.catalog;
 
 import com.botmaker.cli.bmk.Central;
+import com.botmaker.cli.project.PluginModules;
 import com.fasterxml.jackson.databind.JsonNode;
 
 import java.io.IOException;
@@ -183,6 +184,16 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
     @Override
     public Optional<String> pom(String repo, String tag) {
         return raw(repo, tag, "pom.xml");
+    }
+
+    @Override
+    public Optional<PluginModules.Found> pluginModule(String repo, String ref) {
+        try {
+            return PluginModules.find(module -> module.isEmpty()
+                    ? pom(repo, ref) : raw(repo, ref, module + "/pom.xml"));
+        } catch (IOException unreadable) {
+            return Optional.empty();
+        }
     }
 
     /** One file of {@code repo} at {@code ref}, at most 2 MB; empty when it is absent or GitHub did not answer. */

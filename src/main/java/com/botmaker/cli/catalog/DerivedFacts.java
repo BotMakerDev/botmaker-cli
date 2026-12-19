@@ -37,12 +37,21 @@ public record DerivedFacts(Map<String, Map<String, PluginFacts>> plugins,
      * @param editorDependencies {@code groupId:artifactId:version} it needs on the editor's classpath and does not
      *                           bring (its {@code optional} dependencies)
      * @param plugins            the catalog plugins its pom declares, at the versions it pins
+     * @param coordinate         JitPack's coordinate for its module ({@code com.github.<owner>.<repo>:<artifactId>},
+     *                           {@link com.botmaker.cli.project.PluginModules}); {@code null} when the plugin is the
+     *                           repository's root pom, served under the repository's own coordinate
      */
     public record PluginFacts(String name, String minContractVersion, List<String> editorDependencies,
-                              List<Pin> plugins) {
+                              List<Pin> plugins, String coordinate) {
         public PluginFacts {
             editorDependencies = editorDependencies == null ? List.of() : List.copyOf(editorDependencies);
             plugins = plugins == null ? List.of() : List.copyOf(plugins);
+        }
+
+        /** A plugin that is its repository's root pom. */
+        public PluginFacts(String name, String minContractVersion, List<String> editorDependencies,
+                           List<Pin> plugins) {
+            this(name, minContractVersion, editorDependencies, plugins, null);
         }
 
         /** A plugin whose pom declares no other catalog plugin. */

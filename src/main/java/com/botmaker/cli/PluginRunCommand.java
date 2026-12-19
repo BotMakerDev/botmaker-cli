@@ -3,6 +3,7 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.project.PluginModules;
 import com.botmaker.cli.project.Poms;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
@@ -100,7 +101,8 @@ final class PluginRunCommand implements Callable<Integer> {
             }
         }
 
-        Poms.Dependency plugin = Poms.coordinate(pluginPom);
+        // A repository of a library and its plugin builds whole, and the bot takes its plugin module (2026-12-19).
+        Poms.Dependency plugin = Poms.coordinate(PluginModules.local(dir).resolve("pom.xml"));
         console.step("Plugin: " + plugin.groupId() + ":" + plugin.artifactId() + ":" + plugin.version());
 
         if (projectName != null) {

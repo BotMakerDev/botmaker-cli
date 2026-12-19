@@ -4,7 +4,9 @@
 package com.botmaker.cli.catalog;
 
 import com.botmaker.cli.bmk.Central;
+import com.botmaker.cli.project.PluginModules;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import java.io.IOException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -63,6 +65,27 @@ public final class FakeFacts implements EntryFacts, PomFacts.Source {
     @Override
     public Optional<String> pom(String repo, String ref) {
         return Optional.ofNullable(poms.get(repo + "@" + ref));
+    }
+
+    /** Another file of {@code slug} at {@code tag}'s commit, a module's pom ({@code sdk-plugin/pom.xml}). */
+    FakeFacts file(String slug, String tag, String path, String text) {
+        poms.put(slug + "@" + commitOf(tag) + "/" + path, text);
+        return this;
+    }
+
+    @Override
+    public Optional<String> raw(String repo, String ref, String path) {
+        return Optional.ofNullable(poms.get(repo + "@" + ref + "/" + path));
+    }
+
+    @Override
+    public Optional<PluginModules.Found> pluginModule(String repo, String ref) {
+        try {
+            return PluginModules.find(module -> module.isEmpty()
+                    ? pom(repo, ref) : raw(repo, ref, module + "/pom.xml"));
+        } catch (IOException unreadable) {
+            return Optional.empty();
+        }
     }
 
     public FakeFacts repo(String slug, long ownerId, String description, String parent) {
