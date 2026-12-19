@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Which folder of a repository is its plugin: the root, when its pom sets {@code botmaker.plugin}, else the one module
@@ -22,6 +23,11 @@ import java.util.Optional;
  * <p>Read as data, like {@link Poms}: no build, no code of the repository's.
  */
 public final class PluginModules {
+
+    /** The most modules a repository's pom may list for its plugin to be looked for among them. */
+    static final int MAX_MODULES = 32;
+    /** A module's folder or artifactId: one path segment of Maven's name characters, never {@code .} or {@code ..}. */
+    private static final Pattern NAME = Pattern.compile("(?!\\.{1,2}$)[A-Za-z0-9_.-]+");
 
     private PluginModules() {
     }
@@ -62,12 +68,21 @@ public final class PluginModules {
         try {
             Files.writeString(file, root.get());
             if (declares(file)) return Optional.of(new Found("", Poms.coordinate(file).artifactId()));
+            // A catalog entry's repository is anyone's: a module is a plain folder name, its artifactId a Maven
+            // name, and only so many are read, or the repository names no plugin.
+            List<String> modules = Poms.modules(file);
+            if (modules.size() > MAX_MODULES || !modules.stream().allMatch(m -> NAME.matcher(m).matches())) {
+                return Optional.empty();
+            }
             List<Found> found = new ArrayList<>();
-            for (String module : Poms.modules(file)) {
+            for (String module : modules) {
                 Optional<String> text = texts.pom(module);
                 if (text.isEmpty()) continue;
                 Files.writeString(file, text.get());
-                if (declares(file)) found.add(new Found(module, Poms.coordinate(file).artifactId()));
+                if (!declares(file)) continue;
+                String artifactId = Poms.coordinate(file).artifactId();
+                if (!NAME.matcher(artifactId).matches()) return Optional.empty();
+                found.add(new Found(module, artifactId));
             }
             return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
         } finally {

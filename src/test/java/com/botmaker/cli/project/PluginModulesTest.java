@@ -48,6 +48,18 @@ class PluginModulesTest {
         assertEquals(Optional.empty(), PluginModules.find(texts(Map.of())));
     }
 
+    /** A catalog entry's repository is anyone's: a module or artifactId that is not a plain name finds nothing. */
+    @Test
+    void a_module_or_artifact_that_is_not_a_plain_name_finds_nothing() throws IOException {
+        String climbing = "<project><modules><module>../other</module></modules></project>";
+        assertEquals(Optional.empty(), PluginModules.find(texts(Map.of("", climbing, "../other", PLUGIN))));
+        String odd = PLUGIN.replace("thing-plugin", "x/../y?z");
+        assertEquals(Optional.empty(), PluginModules.find(texts(Map.of("", AGGREGATOR, "thing-plugin", odd))));
+        String many = "<project><modules>" + "<module>m</module>".repeat(PluginModules.MAX_MODULES + 1)
+                + "</modules></project>";
+        assertEquals(Optional.empty(), PluginModules.find(texts(Map.of("", many, "m", PLUGIN))));
+    }
+
     @Test
     void a_working_copy_resolves_to_its_plugin_module() throws IOException {
         Files.writeString(dir.resolve("pom.xml"), AGGREGATOR);
