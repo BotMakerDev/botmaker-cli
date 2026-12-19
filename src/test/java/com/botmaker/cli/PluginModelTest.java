@@ -80,7 +80,7 @@ class PluginModelTest {
         assertEquals(List.of(), result.gaps());
         assertEquals(List.of(), result.findings());
         assertTrue(result.clean());
-        assertEquals(List.of("No gap."), PluginCheckCommand.text(result));
+        assertEquals(List.of("No gap."), PluginEngine.text(result));
     }
 
     @Test
@@ -95,7 +95,7 @@ class PluginModelTest {
         assertEquals(List.of(1, 2), result.findings().stream().map(f -> f.line().number()).toList());
         assertTrue(result.findings().get(0).why().contains("no member"), result::toString);
         assertTrue(result.findings().get(1).why().contains("no reason"), result::toString);
-        List<String> text = PluginCheckCommand.text(result);
+        List<String> text = PluginEngine.text(result);
         assertEquals(GapKind.UNSHAPED_FACTORY.displayName() + " (1)", text.getFirst());
         assertTrue(text.getLast().startsWith("1 gap(s), 2 stale dismissal(s)."), text::toString);
         String json = PluginCheckCommand.json(result);

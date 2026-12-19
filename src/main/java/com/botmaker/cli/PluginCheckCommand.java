@@ -5,9 +5,6 @@ package com.botmaker.cli;
 
 import com.botmaker.cli.engine.CheckFile;
 import com.botmaker.cli.engine.Gap;
-import com.botmaker.cli.engine.GapKind;
-import com.botmaker.cli.engine.PluginModel;
-import com.botmaker.cli.project.PluginModules;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -19,16 +16,12 @@ import picocli.CommandLine.Parameters;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Map;
 import java.util.concurrent.Callable;
 
 /**
  * {@code botmaker plugin check} (2026-12-19, plan {@code 2026-12-19-plugin-engine.md} phase 6) — what the plugin's glue
- * leaves out of its library, as the engine's gaps grouped by kind, less those {@link CheckFile} dismisses. A front end:
- * the model is {@link Subjects#model}'s and the rules {@link PluginModel}'s.
+ * leaves out of its library, as the engine's gaps grouped by kind, less those {@link CheckFile} dismisses. A front end
+ * of {@link PluginEngine}, over {@link Subjects#model}.
  */
 @Command(name = "check",
         header = "List what the plugin's glue leaves out of its library.",
@@ -56,37 +49,13 @@ final class PluginCheckCommand implements Callable<Integer> {
     public Integer call() throws IOException {
         Console console = parent.main().console();
         Path dir = Path.of(dirArgument != null ? dirArgument : ".").toAbsolutePath().normalize();
-        PluginModel model = parent.main().subjects().model(dir);
-        CheckFile.Result result = CheckFile.read(PluginModules.local(dir)).apply(model);
+        CheckFile.Result result = new PluginEngine(parent.main().subjects()::model).result(dir);
         if (json) {
             console.out(json(result));
         } else {
-            text(result).forEach(console::out);
+            PluginEngine.text(result).forEach(console::out);
         }
         return result.clean() ? 0 : 1;
-    }
-
-    /** The report's lines: each kind's gaps under its name, then the stale dismissals, then the count. */
-    static List<String> text(CheckFile.Result result) {
-        List<String> lines = new ArrayList<>();
-        for (Map.Entry<GapKind, List<Gap>> kind : byKind(result.gaps()).entrySet()) {
-            lines.add(kind.getKey().displayName() + " (" + kind.getValue().size() + ")");
-            kind.getValue().forEach(g -> lines.add("  " + g.member() + " — " + g.why()));
-            lines.add("");
-        }
-        if (!result.findings().isEmpty()) {
-            lines.add(CheckFile.PATH + " (" + result.findings().size() + ")");
-            result.findings().forEach(f -> lines.add("  line " + f.line().number() + ": " + f.line().member() + " — "
-                    + f.why()));
-            lines.add("");
-        }
-        if (result.clean()) {
-            lines.add("No gap.");
-        } else {
-            lines.add(result.gaps().size() + " gap(s), " + result.findings().size() + " stale dismissal(s). Dismiss"
-                    + " a gap in " + CheckFile.PATH + ": `<member> <reason>`.");
-        }
-        return lines;
     }
 
     /** {@code {"gaps":[{kind, member, why}], "stale":[{line, member, why}]}}, the gaps in the model's order. */
@@ -102,11 +71,5 @@ final class PluginCheckCommand implements Callable<Integer> {
                     .put("why", finding.why());
         }
         return JSON.writeValueAsString(root);
-    }
-
-    private static Map<GapKind, List<Gap>> byKind(List<Gap> gaps) {
-        Map<GapKind, List<Gap>> kinds = new EnumMap<>(GapKind.class);
-        gaps.forEach(g -> kinds.computeIfAbsent(g.kind(), k -> new ArrayList<>()).add(g));
-        return kinds;
     }
 }

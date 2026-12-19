@@ -15,6 +15,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`PluginEngine`, check and fix as one public front end** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 9):
+  `plugin check`, `plugin fix` and the core's `plugin_engine` tool answer through it, over a model source
+  (`Subjects::model` on this computer). The bridge counts `plugin_engine` among the tools that need no bot.
 - **`plugin validate` checks the library's moves** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 8): the new
   check `library-removals` compares the library jar the plugin's last release pinned (read from that release's pom)
   with the one the build pins now, a sibling module's fresh `target/classes` first. A public type or member gone, or a

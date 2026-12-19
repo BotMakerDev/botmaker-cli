@@ -117,7 +117,7 @@ public final class McpBridge {
     private static final String SHOW = "show_project";
     /** The tools that act on no current bot, or choose one: made even while it could not be opened again. */
     private static final Set<String> NEEDS_NO_BOT = Set.of(OPEN, SHOW, "list_projects", "list_bots",
-            "create_project", "core_status", "quit_core", "device", "ui", QUIT);
+            "create_project", "core_status", "quit_core", "device", "ui", "plugin_engine", QUIT);
 
     /** The {@code _meta} key of a tool call's answer that no core gave: none answered, and none was started. */
     static final String UNREACHED = "botmaker/unreached";
