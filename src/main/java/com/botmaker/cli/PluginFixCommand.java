@@ -27,8 +27,8 @@ import java.util.concurrent.Callable;
         description = "Builds the plugin, writes the fix of each gap `plugin check` lists (or of each --gap): a part"
                 + " for a factory, a Ref constant in LibraryRefs for a member named nowhere, an offer in the palette."
                 + " --point <kind> <type> <call>… writes a fact about a type's calls as its CallSchema step; kinds "
-                + Point.KINDS + ". Builds again and puts every file back if it no longer compiles. Exit 1 while a gap"
-                + " is left.",
+                + Point.KINDS + ". --edit <kind> <words>… writes what is no gap's fix, its kinds listed under"
+                + " --edit. Builds again and puts every file back if it no longer compiles. Exit 1 while a gap is left.",
         mixinStandardHelpOptions = true)
 final class PluginFixCommand implements Callable<Integer> {
 
@@ -48,13 +48,25 @@ final class PluginFixCommand implements Callable<Integer> {
                     + " per run, last on the line: its words run to the end, so <dir> goes before it.")
     private List<String> point = new ArrayList<>();
 
+    @Option(names = "--edit", arity = "2..*", paramLabel = "<word>",
+            description = "An edit that is no gap's fix: <kind> <words>…, alone on the run and last on the line:"
+                    + " hide <member> [why…]; show <member>; label <member> <label…>; lead <member>; entry-point"
+                    + " <member> on|off; fills <factory> [label…]; offer <type> <category>; drop <type>; add-shape"
+                    + " <factory>; remove-shape <factory>; remove-fact <point kind> <type> <call>…; dismiss"
+                    + " <member|type> <reason…>; undismiss <member|type>.")
+    private List<String> edit = new ArrayList<>();
+
     @Override
     public Integer call() throws IOException {
         Console console = parent.main().console();
         Path dir = Path.of(dirArgument != null ? dirArgument : ".").toAbsolutePath().normalize();
         PluginEngine.Answer answer;
         try {
-            answer = new PluginEngine(parent.main().subjects()::model).fix(dir, gaps, point);
+            if (!edit.isEmpty() && (!gaps.isEmpty() || !point.isEmpty())) {
+                throw new IllegalArgumentException("--edit goes alone: no --gap or --point beside it");
+            }
+            PluginEngine engine = new PluginEngine(parent.main().subjects()::model);
+            answer = edit.isEmpty() ? engine.fix(dir, gaps, point) : engine.editWords(dir, edit);
         } catch (IllegalArgumentException e) {
             console.error(e.getMessage());
             return 1;

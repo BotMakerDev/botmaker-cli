@@ -93,6 +93,27 @@ public sealed interface Point {
         };
     }
 
+    /**
+     * The library member {@code word} names: {@code Type::name}, {@code Type::name(I)}, or the member as
+     * {@code plugin check} prints it.
+     *
+     * @throws IllegalArgumentException with the reason when it names nothing, or more than one member
+     */
+    static LibraryMember member(String word, LibraryApi library) {
+        int hash = word.indexOf('#');
+        int colons = word.indexOf("::");
+        if (hash < 0 && colons < 0) {
+            throw new IllegalArgumentException("'" + word + "' names no member: write Type::name, or the member as"
+                    + " plugin check prints it");
+        }
+        return call(word, type(word.substring(0, hash >= 0 ? hash : colons), library), library);
+    }
+
+    /** The binary name of the library type {@code word} names, by its simple or binary name. */
+    static String typeName(String word, LibraryApi library) {
+        return type(word, library).name();
+    }
+
     private static LibraryType type(String word, LibraryApi library) {
         List<LibraryType> found = library.types().stream()
                 .filter(t -> t.name().equals(word) || simpleName(t.name()).equals(word)).toList();

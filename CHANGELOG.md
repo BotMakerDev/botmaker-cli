@@ -15,6 +15,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The engine's edits that are no gap's fix** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 3): a sealed
+  `engine.GlueEdit` (hide, show, label, lead, entry point, fills, offer, drop, add and remove a shape, remove a call
+  fact, dismiss and take a dismissal back), written by `GlueEdits.apply` through JDT trees or as a line of
+  `check.txt`, each idempotent; `PluginEngine.edit` writes a list and checks again, putting every file back when the
+  plugin no longer builds. `plugin fix --edit <kind> <words>…` serves the same. Removing the only shape of a
+  `PluginType` declaration is refused: that is the type itself.
 - **`PluginEngine`, check and fix as one public front end** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 9):
   `plugin check`, `plugin fix` and the core's `plugin_engine` tool answer through it, over a model source
   (`Subjects::model` on this computer). The bridge counts `plugin_engine` among the tools that need no bot.

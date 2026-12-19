@@ -180,7 +180,7 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
         }
 
         /** A step of a type's declaration that names the factory its values are written by. */
-        private static boolean isShapeStep(IMethodBinding method) {
+        static boolean isShapeStep(IMethodBinding method) {
             ITypeBinding owner = method.getMethodDeclaration().getDeclaringClass();
             String name = method.getName();
             return owner != null && owner.getPackage() != null
@@ -214,6 +214,11 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
                 into.add(member);
             }
         }
+    }
+
+    /** Whether the method is a step of a type's declaration that names the factory its values are written by. */
+    static boolean shapeStep(IMethodBinding method) {
+        return Reader.isShapeStep(method);
     }
 
     /** The method a reference names, seen through casts and parentheses; null for any other expression. */

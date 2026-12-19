@@ -13,6 +13,7 @@ import com.botmaker.plugin.api.DeclaredPlugin;
 import com.botmaker.plugin.api.PaletteHolder;
 import com.botmaker.plugin.api.TypeHolder;
 import com.botmaker.plugin.api.catalog.Category;
+import com.botmaker.plugin.api.palette.PaletteSteps;
 import com.botmaker.plugin.api.value.CallSchema;
 import com.botmaker.plugin.api.value.ComponentType;
 import com.botmaker.plugin.api.value.DeclaredCall;
@@ -28,6 +29,7 @@ import org.eclipse.jdt.core.dom.ExpressionMethodReference;
 import org.eclipse.jdt.core.dom.FieldDeclaration;
 import org.eclipse.jdt.core.dom.IMethodBinding;
 import org.eclipse.jdt.core.dom.ITypeBinding;
+import org.eclipse.jdt.core.dom.IVariableBinding;
 import org.eclipse.jdt.core.dom.ImportDeclaration;
 import org.eclipse.jdt.core.dom.MarkerAnnotation;
 import org.eclipse.jdt.core.dom.MethodDeclaration;
@@ -37,7 +39,9 @@ import org.eclipse.jdt.core.dom.Name;
 import org.eclipse.jdt.core.dom.PackageDeclaration;
 import org.eclipse.jdt.core.dom.ParameterizedType;
 import org.eclipse.jdt.core.dom.PrimitiveType;
+import org.eclipse.jdt.core.dom.QualifiedName;
 import org.eclipse.jdt.core.dom.ReturnStatement;
+import org.eclipse.jdt.core.dom.SimpleName;
 import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.TagElement;
 import org.eclipse.jdt.core.dom.TextElement;
@@ -66,6 +70,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
@@ -82,6 +87,10 @@ import java.util.function.Predicate;
  *       in {@code LibraryRefs}, beside the plugin's class;</li>
  *   <li>a type the palette neither offers nor hides: an {@code offer} step on the {@code PaletteHolder}'s chain.</li>
  * </ul>
+ *
+ * <p>{@link #apply} writes a {@link GlueEdit}, what the author decides that is no gap's fix (plan
+ * {@code 2026-12-19-plugin-project.md} phase 3): a palette step added or taken off its chain, a part added or removed,
+ * a schema step removed, a line of {@link CheckFile#PATH}.
  *
  * <p>A part's parts are read by name, as {@code writtenAs(factory)} always reads them; a factory whose parameters have
  * no accessor of the same name is refused by the plugin's own tests, never silently written.
@@ -139,7 +148,10 @@ public final class GlueEdits {
     private final Map<TypeDeclaration, ASTNode> lastField = new HashMap<>();
     private final Map<TypeDeclaration, Consumer<Expression>> components = new HashMap<>();
     private final Map<Expression, MethodInvocation> chainTops = new HashMap<>();
+    private final Set<MethodInvocation> removed = new HashSet<>();
+    private final Set<GlueEdit> applied = new HashSet<>();
     private Found refs;
+    private Check check;
 
     private GlueEdits(PluginModel model) {
         this.model = model;
@@ -178,7 +190,7 @@ public final class GlueEdits {
             case UNSHAPED_FACTORY -> List.of(model.glue().declared().contains(type.name())
                     ? shape(type, member(type, gap)) : ref(member(type, gap)));
             case UNSHAPED_BUILDER, NO_REF -> List.of(ref(member(type, gap)));
-            case NOT_IN_PALETTE -> List.of(offer(type));
+            case NOT_IN_PALETTE -> List.of(offer(type, null));
             case UNKNOWN -> throw new IllegalStateException("no fix for a gap of an unknown kind");
         };
     }
@@ -232,9 +244,44 @@ public final class GlueEdits {
         return Optional.of(shown + " on the schema in " + relative(schemaSource.file));
     }
 
+    /**
+     * Writes {@code edit} into the session (plan {@code 2026-12-19-plugin-project.md} phase 3).
+     *
+     * @return what was written, empty when the glue says it already
+     * @throws IllegalStateException with the reason when the engine cannot write it
+     */
+    public Optional<String> apply(GlueEdit edit) {
+        // The checks below read the sources as opened: an edit this session wrote already is so already.
+        if (!applied.add(edit)) {
+            return Optional.empty();
+        }
+        return switch (edit) {
+            case GlueEdit.Hide hide -> hide(hide);
+            case GlueEdit.Show show -> removeSteps("hidden", sameName(show.member()), "hidden step of",
+                    show.member());
+            case GlueEdit.Label label -> label(label);
+            case GlueEdit.Lead lead -> lead(lead);
+            case GlueEdit.EntryPoint entry -> entry.on() ? entryPoint(entry.member())
+                    : removeSteps("entryPoint", sameName(entry.member()), "entryPoint step of", entry.member());
+            case GlueEdit.Fills fills -> fills(fills);
+            case GlueEdit.Offer offer -> model.glue().offered().contains(offer.owner()) ? Optional.empty()
+                    : Optional.of(offer(libraryType(offer.owner()), offer.category()));
+            case GlueEdit.Drop drop -> removeSteps("offer", s -> offered(s, drop.owner()), "offer of",
+                    Member.type(drop.owner()));
+            case GlueEdit.AddShape add -> addShape(add.factory());
+            case GlueEdit.RemoveShape remove -> removeShape(remove.factory());
+            case GlueEdit.RemoveFact remove -> removeFact(remove.point());
+            case GlueEdit.Dismiss dismiss -> dismiss(dismiss.member(), dismiss.reason());
+            case GlueEdit.Undismiss undismiss -> dismiss(undismiss.member(), null);
+        };
+    }
+
     /** Saves every file the session changed or created; on a failure, puts back those already saved. */
     public List<Written> write() throws IOException {
         Map<Path, String> texts = new LinkedHashMap<>();
+        if (check != null && check.changed) {
+            texts.put(check.file, String.join("\n", check.lines) + (check.lines.isEmpty() ? "" : "\n"));
+        }
         for (Source source : sources.values()) {
             if (!source.changed) {
                 continue;
@@ -252,8 +299,10 @@ public final class GlueEdits {
         try {
             for (Map.Entry<Path, String> text : texts.entrySet()) {
                 Source source = sources.get(text.getKey());
-                Written file = new Written(source.file, source.created ? null : source.text);
-                Files.writeString(source.file, text.getValue());
+                Written file = source != null ? new Written(source.file, source.created ? null : source.text)
+                        : new Written(check.file, check.before);
+                Files.createDirectories(file.file().getParent());
+                Files.writeString(file.file(), text.getValue());
                 written.add(file);
             }
         } catch (IOException e) {
@@ -318,30 +367,425 @@ public final class GlueEdits {
         return "Ref " + shown(member.id()) + " as " + REFS + "." + field;
     }
 
-    private String offer(LibraryType type) {
-        Found holder = implementing(PaletteHolder.class.getName(), type.name()).orElseThrow(() ->
+    /** Offers {@code type} under the category of id {@code category}, or, when null, one named after the type. */
+    private String offer(LibraryType type, String category) {
+        Palette palette = palette(type.name(), "offer " + type.name());
+        Source source = palette.source();
+        AST ast = source.ast();
+        String simple = Point.simpleName(type.name());
+        MethodInvocation filed = ast.newMethodInvocation();
+        filed.setExpression(name(source, Category.class.getName()));
+        filed.setName(ast.newSimpleName("of"));
+        filed.arguments().add(literal(ast, category != null ? category : simple.toLowerCase(Locale.ROOT)));
+        if (category == null) {
+            filed.arguments().add(literal(ast, simple));
+        }
+        MethodInvocation offer = ast.newMethodInvocation();
+        offer.setName(ast.newSimpleName("offer"));
+        offer.arguments().add(typeLiteral(source, type.name()));
+        offer.arguments().add(filed);
+        appendStep(source, palette.chain(), offer);
+        return "offer " + type.name() + " in " + palette.where();
+    }
+
+    // --- the edits that are no gap's fix --------------------------------------------------------------------------
+
+    /** The palette holder's chain a step about {@code owner} goes on, and its file. */
+    private record Palette(Source source, Expression chain, String where) {
+    }
+
+    private Palette palette(String owner, String what) {
+        Found holder = implementing(PaletteHolder.class.getName(), owner).orElseThrow(() ->
                 new IllegalStateException(
-                "the plugin declares no PaletteHolder (.palette(…)): declare one, then fix again"));
+                "the plugin declares no PaletteHolder (.palette(…)): declare one, then try again"));
         MethodDeclaration palette = method(holder.type(), "palette");
         Expression chain = palette == null ? null : returned(palette);
         if (chain == null) {
             throw new IllegalStateException(holder.type().getName() + ".palette() is not one return of a"
-                    + " PaletteSteps chain: offer " + type.name() + " there yourself");
+                    + " PaletteSteps chain: " + what + " there yourself");
         }
-        Source source = holder.source();
-        AST ast = source.ast();
-        String simple = Point.simpleName(type.name());
-        MethodInvocation category = ast.newMethodInvocation();
-        category.setExpression(name(source, Category.class.getName()));
-        category.setName(ast.newSimpleName("of"));
-        category.arguments().add(literal(ast, simple.toLowerCase(Locale.ROOT)));
-        category.arguments().add(literal(ast, simple));
-        MethodInvocation offer = ast.newMethodInvocation();
-        offer.setName(ast.newSimpleName("offer"));
-        offer.arguments().add(typeLiteral(source, type.name()));
-        offer.arguments().add(category);
-        appendStep(source, chain, offer);
-        return "offer " + type.name() + " in " + holder.type().getName() + ".palette()";
+        return new Palette(holder.source(), chain, holder.type().getName() + ".palette()");
+    }
+
+    /** A {@code PaletteSteps} step of the sources, and the file it sits in. */
+    private record Step(Source source, MethodInvocation step) {
+    }
+
+    /** Every {@code PaletteSteps} step called {@code name} in the sources, in file order. */
+    private List<Step> paletteSteps(String name) {
+        List<Step> steps = new ArrayList<>();
+        for (Source source : sources.values()) {
+            source.unit.accept(new ASTVisitor() {
+                @Override
+                public boolean visit(MethodInvocation node) {
+                    IMethodBinding method = node.resolveMethodBinding();
+                    if (method != null && node.getName().getIdentifier().equals(name)
+                            && PaletteSteps.class.getName().equals(method.getMethodDeclaration().getDeclaringClass()
+                            .getErasure().getBinaryName())) {
+                        steps.add(new Step(source, node));
+                    }
+                    return true;
+                }
+            });
+        }
+        return steps;
+    }
+
+    /** The member a step's first argument names by reference, null when it names none. */
+    private static Member first(MethodInvocation step) {
+        return step.arguments().isEmpty() ? null : Glue.reference((Expression) step.arguments().getFirst());
+    }
+
+    /** A step whose first argument names {@code member}'s name, any overload: palette steps go by name. */
+    private static Predicate<MethodInvocation> sameName(Member member) {
+        return step -> {
+            Member named = first(step);
+            return named != null && named.owner().equals(member.owner()) && named.name().equals(member.name());
+        };
+    }
+
+    /** A step whose first argument names {@code member} itself, this overload. */
+    private static Predicate<MethodInvocation> same(Member member) {
+        return step -> {
+            Member named = first(step);
+            return named != null && named.owner().equals(member.owner()) && named.name().equals(member.name())
+                    && named.parameters().equals(member.parameters());
+        };
+    }
+
+    private static boolean offered(MethodInvocation step, String owner) {
+        return !step.arguments().isEmpty() && step.arguments().getFirst() instanceof TypeLiteral literal
+                && literal.getType().resolveBinding() != null
+                && owner.equals(literal.getType().resolveBinding().getErasure().getBinaryName());
+    }
+
+    /** Takes every palette step {@code name} that {@code which} accepts off its chain. */
+    private Optional<String> removeSteps(String name, Predicate<MethodInvocation> which, String what, Member of) {
+        List<Step> found = paletteSteps(name).stream().filter(s -> which.test(s.step())).toList();
+        found.forEach(s -> removeStep(s.source(), s.step()));
+        return found.isEmpty() ? Optional.empty() : Optional.of("removed the " + what + " " + shownOf(of)
+                + " from " + relative(found.getFirst().source().file));
+    }
+
+    /** {@code step} taken off its chain: what it was called on stands in its place. */
+    private void removeStep(Source source, MethodInvocation step) {
+        source.rewrite.replace(step, source.rewrite.createMoveTarget(step.getExpression()), null);
+        removed.add(step);
+        source.changed = true;
+    }
+
+    /** A new palette step {@code name} on the palette's chain, its arguments built by {@code arguments}. */
+    private String appendPalette(String owner, String name, String shown,
+                                 BiConsumer<Source, List<Expression>> arguments) {
+        Palette palette = palette(owner, name);
+        Source source = palette.source();
+        MethodInvocation step = source.ast().newMethodInvocation();
+        step.setName(source.ast().newSimpleName(name));
+        List<Expression> built = new ArrayList<>();
+        arguments.accept(source, built);
+        step.arguments().addAll(built);
+        appendStep(source, palette.chain(), step);
+        return name + "(" + shown + ") in " + palette.where();
+    }
+
+    /**
+     * {@code member} by reference, cast to its {@code Ref}: a step taking a bare {@code Ref} (no functional interface)
+     * always needs the cast, and {@code fills}' {@code Ref.Of0} only when the name is overloaded.
+     */
+    private Expression typedReference(Source source, LibraryMember member) {
+        return cast(source, member, reference(source, member));
+    }
+
+    private Expression inferredReference(Source source, LibraryMember member) {
+        Expression reference = reference(source, member);
+        return overloaded(libraryType(member.id().owner()), member) ? cast(source, member, reference) : reference;
+    }
+
+    private Optional<String> hide(GlueEdit.Hide hide) {
+        LibraryMember member = libraryMember(hide.member());
+        if (model.glue().hidden().contains(hide.member().owner() + "#" + hide.member().name())) {
+            return Optional.empty();
+        }
+        // PaletteSteps refuses a hidden name that is labelled too, when the plugin is declared: no build would say so.
+        if (paletteSteps("label").stream().anyMatch(s -> sameName(hide.member()).test(s.step()))) {
+            throw new IllegalStateException(shownOf(hide.member()) + " is labelled: take its label off in "
+                    + "the palette before hiding it");
+        }
+        return Optional.of(appendPalette(hide.member().owner(), "hidden", shownOf(hide.member()), (source, args) -> {
+            args.add(typedReference(source, member));
+            if (!hide.why().isEmpty()) {
+                args.add(literal(source.ast(), hide.why()));
+            }
+        }));
+    }
+
+    private Optional<String> label(GlueEdit.Label label) {
+        LibraryMember member = libraryMember(label.member());
+        if (model.glue().hidden().contains(label.member().owner() + "#" + label.member().name())) {
+            throw new IllegalStateException(shownOf(label.member()) + " is hidden: show it before labelling it");
+        }
+        List<Step> present = paletteSteps("label").stream().filter(s -> sameName(label.member()).test(s.step()))
+                .toList();
+        if (!present.isEmpty()) {
+            Step step = present.getFirst();
+            if (step.step().arguments().size() > 1 && step.step().arguments().get(1) instanceof StringLiteral text
+                    && text.getLiteralValue().equals(label.label())) {
+                return Optional.empty();
+            }
+            Source source = step.source();
+            source.rewrite.replace((ASTNode) step.step().arguments().get(1), literal(source.ast(), label.label()),
+                    null);
+            source.changed = true;
+            return Optional.of("label of " + shownOf(label.member()) + " \"" + label.label() + "\" in "
+                    + relative(source.file));
+        }
+        return Optional.of(appendPalette(label.member().owner(), "label", shownOf(label.member()), (source, args) -> {
+            args.add(typedReference(source, member));
+            args.add(literal(source.ast(), label.label()));
+        }));
+    }
+
+    private Optional<String> lead(GlueEdit.Lead lead) {
+        LibraryMember member = libraryMember(lead.member());
+        if (!overloaded(libraryType(lead.member().owner()), member)) {
+            throw new IllegalStateException(shownOf(lead.member()) + " has no overload: it leads its name already");
+        }
+        List<Step> present = paletteSteps("byDefault").stream().filter(s -> sameName(lead.member()).test(s.step()))
+                .toList();
+        if (present.stream().anyMatch(s -> same(lead.member()).test(s.step()))) {
+            return Optional.empty();
+        }
+        palette(lead.member().owner(), shownOf(lead.member())); // refuses before any step comes off
+        present.forEach(s -> removeStep(s.source(), s.step()));
+        return Optional.of(appendPalette(lead.member().owner(), "byDefault", shownOf(lead.member()),
+                (source, args) -> args.add(typedReference(source, member))));
+    }
+
+    private Optional<String> entryPoint(Member of) {
+        LibraryMember member = libraryMember(of);
+        if (paletteSteps("entryPoint").stream().anyMatch(s -> sameName(of).test(s.step()))) {
+            return Optional.empty();
+        }
+        return Optional.of(appendPalette(of.owner(), "entryPoint", shownOf(of),
+                (source, args) -> args.add(typedReference(source, member))));
+    }
+
+    private Optional<String> fills(GlueEdit.Fills fills) {
+        LibraryMember member = libraryMember(fills.factory());
+        if (!fills.factory().descriptor().startsWith("()") || member.role() != Role.FACTORY
+                && member.role() != Role.STATIC) {
+            throw new IllegalStateException(shownOf(fills.factory()) + " is no static method taking nothing: a value"
+                    + " the bot fills in is written as one");
+        }
+        List<Step> present = paletteSteps("fills").stream().filter(s -> same(fills.factory()).test(s.step()))
+                .toList();
+        if (!present.isEmpty()) {
+            Step step = present.getFirst();
+            if (step.step().arguments().size() > 1 && step.step().arguments().get(1) instanceof StringLiteral text
+                    && text.getLiteralValue().equals(fills.label())) {
+                return Optional.empty();
+            }
+            Source source = step.source();
+            source.rewrite.replace((ASTNode) step.step().arguments().get(1), literal(source.ast(), fills.label()),
+                    null);
+            source.changed = true;
+            return Optional.of("fills label of " + shownOf(fills.factory()) + " \"" + fills.label() + "\" in "
+                    + relative(source.file));
+        }
+        return Optional.of(appendPalette(fills.factory().owner(), "fills", shownOf(fills.factory()),
+                (source, args) -> {
+                    args.add(inferredReference(source, member));
+                    args.add(literal(source.ast(), fills.label()));
+                }));
+    }
+
+    private Optional<String> addShape(Member factory) {
+        LibraryMember member = libraryMember(factory);
+        if (member.role() != Role.FACTORY) {
+            throw new IllegalStateException(shownOf(factory) + " is no factory of its type: a shape is written by one");
+        }
+        boolean present = model.glue().shapes().stream().anyMatch(s -> s.owner().equals(factory.owner())
+                && s.name().equals(factory.name()) && s.parameters().equals(factory.parameters()));
+        return present ? Optional.empty() : Optional.of(shape(libraryType(factory.owner()), member));
+    }
+
+    /**
+     * Takes the shape by {@code factory} out: its step, when the declaration keeps another shape; the whole part, when
+     * it is a {@code ComponentType.part} with no other (its field and its place in {@code components()}). The only
+     * shape of a {@code PluginType} declaration is refused: that is the type itself, removed in its code.
+     */
+    private Optional<String> removeShape(Member factory) {
+        libraryMember(factory);
+        Step found = null;
+        for (Source source : sources.values()) {
+            List<MethodInvocation> steps = new ArrayList<>();
+            source.unit.accept(new ASTVisitor() {
+                @Override
+                public boolean visit(MethodInvocation node) {
+                    IMethodBinding method = node.resolveMethodBinding();
+                    if (method != null && Glue.shapeStep(method) && same(factory).test(node)) {
+                        steps.add(node);
+                    }
+                    return true;
+                }
+            });
+            if (!steps.isEmpty()) {
+                found = new Step(source, steps.getFirst());
+                break;
+            }
+        }
+        if (found == null) {
+            return Optional.empty();
+        }
+        Source source = found.source();
+        MethodInvocation shape = found.step();
+        Expression top = shape;
+        while (top.getParent() instanceof MethodInvocation outer && outer.getExpression() == top) {
+            top = outer;
+        }
+        MethodInvocation root = shape;
+        while (root.getExpression() instanceof MethodInvocation inner) {
+            root = inner;
+        }
+        if (otherShapes(top, shape)) {
+            removeStep(source, shape);
+            return Optional.of("removed the shape " + shownOf(factory) + " from " + relative(source.file));
+        }
+        IMethodBinding rootBinding = root.resolveMethodBinding();
+        boolean part = rootBinding != null && root.getName().getIdentifier().equals("part")
+                && ComponentType.class.getName().equals(rootBinding.getMethodDeclaration().getDeclaringClass()
+                .getErasure().getBinaryName());
+        if (!part) {
+            throw new IllegalStateException(shownOf(factory) + " is the only shape of its type's declaration in "
+                    + relative(source.file) + ": remove the type in its code");
+        }
+        if (top.getParent() instanceof VariableDeclarationFragment fragment
+                && fragment.getParent() instanceof FieldDeclaration field && field.fragments().size() == 1) {
+            removeUses(fragment);
+            source.rewrite.remove(field, null);
+            source.changed = true;
+            return Optional.of("removed the part " + fragment.getName().getIdentifier() + " (" + shownOf(factory)
+                    + ") from " + relative(source.file));
+        }
+        if (top.getParent() instanceof MethodInvocation list && list.arguments().contains(top)) {
+            source.rewrite.getListRewrite(list, MethodInvocation.ARGUMENTS_PROPERTY).remove(top, null);
+            source.changed = true;
+            return Optional.of("removed the part by " + shownOf(factory) + " from " + relative(source.file));
+        }
+        throw new IllegalStateException("the part by " + shownOf(factory) + " in " + relative(source.file)
+                + " is neither a field nor an argument: remove it in its code");
+    }
+
+    /** Whether the chain ending at {@code top} has a shape step besides {@code shape}. */
+    private static boolean otherShapes(Expression top, MethodInvocation shape) {
+        for (Expression each = top; each instanceof MethodInvocation step; each = step.getExpression()) {
+            IMethodBinding method = step.resolveMethodBinding();
+            if (step != shape && method != null && Glue.shapeStep(method)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Takes each argument naming {@code fragment}'s field out of its call, {@code List.of(…)} in every file. */
+    private void removeUses(VariableDeclarationFragment fragment) {
+        IVariableBinding field = fragment.resolveBinding();
+        if (field == null) {
+            return;
+        }
+        for (Source source : sources.values()) {
+            source.unit.accept(new ASTVisitor() {
+                @Override
+                public boolean visit(SimpleName node) {
+                    ASTNode use = node.getParent() instanceof QualifiedName qualified
+                            && qualified.getName() == node ? qualified : node;
+                    if (node != fragment.getName() && field.isEqualTo(node.resolveBinding())
+                            && use.getParent() instanceof MethodInvocation call && call.arguments().contains(use)) {
+                        source.rewrite.getListRewrite(call, MethodInvocation.ARGUMENTS_PROPERTY).remove(use, null);
+                        source.changed = true;
+                    }
+                    return true;
+                }
+            });
+        }
+    }
+
+    private Optional<String> removeFact(Point point) {
+        List<Member> calls = point.calls().stream().map(LibraryMember::id).toList();
+        for (Source source : sources.values()) {
+            MethodInvocation schema = schemaOf(source.unit, point.owner());
+            if (schema == null) {
+                continue;
+            }
+            Expression top = schema;
+            while (top.getParent() instanceof MethodInvocation outer && outer.getExpression() == top) {
+                if (outer.getName().getIdentifier().equals(point.step()) && sameCalls(outer.arguments(), calls)) {
+                    removeStep(source, outer);
+                    return Optional.of("removed " + point.step() + " from the schema of "
+                            + Point.simpleName(point.owner()) + " in " + relative(source.file));
+                }
+                top = outer;
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The lines of {@link CheckFile#PATH} this session edits. */
+    private static final class Check {
+        final Path file;
+        final String before;
+        final List<String> lines;
+        boolean changed;
+
+        Check(Path file, String before) {
+            this.file = file;
+            this.before = before;
+            this.lines = before == null ? new ArrayList<>() : new ArrayList<>(before.lines().toList());
+        }
+    }
+
+    /** Dismisses {@code member} for {@code reason}, or, when null, takes its dismissals out. */
+    private Optional<String> dismiss(Member member, String reason) {
+        if (member.isType() ? model.type(member.owner()).isEmpty() : model.type(member.owner())
+                .map(t -> t.members().stream().noneMatch(m -> m.id().equals(member))).orElse(true)) {
+            throw new IllegalStateException("the library has no " + (member.isType() ? "type " : "member ") + member);
+        }
+        if (check == null) {
+            Path file = model.module().resolve(CheckFile.PATH);
+            try {
+                check = new Check(file, Files.isRegularFile(file) ? Files.readString(file) : null);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        CheckFile parsed = CheckFile.parse(check.lines);
+        List<CheckFile.Line> naming = parsed.lines().stream().filter(l -> l.member().equals(member.toString()))
+                .toList();
+        if (reason != null && naming.size() == 1 && naming.getFirst().reason().equals(reason)
+                || reason == null && naming.isEmpty()) {
+            return Optional.empty();
+        }
+        // Line numbers count from 1; removed from the last so the earlier stay where they are.
+        naming.reversed().forEach(l -> check.lines.remove(l.number() - 1));
+        if (reason != null) {
+            check.lines.add(member + " " + reason);
+        }
+        check.changed = true;
+        return Optional.of((reason == null ? "took the dismissal of " + member + " out of "
+                : "dismissed " + member + " in ") + CheckFile.PATH);
+    }
+
+    private LibraryType libraryType(String owner) {
+        return model.type(owner).orElseThrow(() -> new IllegalStateException("the library has no type " + owner));
+    }
+
+    private LibraryMember libraryMember(Member member) {
+        return libraryType(member.owner()).members().stream().filter(m -> m.id().equals(member)).findFirst()
+                .orElseThrow(() -> new IllegalStateException("the library has no member " + member));
+    }
+
+    private static String shownOf(Member member) {
+        return member.isType() ? Point.simpleName(member.owner()) : shown(member);
     }
 
     // --- finding --------------------------------------------------------------------------------------------------
@@ -596,7 +1040,9 @@ public final class GlueEdits {
     /** Chains {@code step} after {@code top}, after any step this session already chained there. */
     private void appendStep(Source source, Expression top, MethodInvocation step) {
         MethodInvocation chained = chainTops.get(top);
-        step.setExpression(chained != null ? chained : (Expression) source.rewrite.createMoveTarget(top));
+        // A top this session took off its chain is replaced already: the step goes on what it was called on.
+        Expression receiver = removed.contains(top) ? ((MethodInvocation) top).getExpression() : top;
+        step.setExpression(chained != null ? chained : (Expression) source.rewrite.createMoveTarget(receiver));
         source.rewrite.replace(top, step, null);
         chainTops.put(top, step);
         source.changed = true;

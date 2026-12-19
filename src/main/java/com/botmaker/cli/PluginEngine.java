@@ -6,6 +6,7 @@ package com.botmaker.cli;
 import com.botmaker.cli.engine.CheckFile;
 import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
+import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.GlueEdits;
 import com.botmaker.cli.engine.PluginModel;
 import com.botmaker.cli.engine.Point;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 /**
  * The plugin engine's check and fix as one front end (2026-12-19, plan {@code 2026-12-19-plugin-engine.md} phase 9):
@@ -118,6 +120,54 @@ public final class PluginEngine {
         }
         lines.addAll(text(after));
         return new Answer(lines, after.clean());
+    }
+
+    /**
+     * Writes each of {@code edits} (plan {@code 2026-12-19-plugin-project.md} phase 3), then reads the plugin again and
+     * says what is left. An edit the glue says already writes nothing; one the engine cannot write is left with its
+     * reason. A plugin that no longer builds gets every file put back, and the answer's last line says why.
+     */
+    public Answer edit(Path dir, List<GlueEdit> edits) throws IOException {
+        return edit(dir, models.model(dir), model -> edits);
+    }
+
+    /**
+     * {@link #edit} of the one edit {@code words} names, as {@code plugin fix --edit} gives them.
+     *
+     * @throws IllegalArgumentException with the reason when the words name no edit, or nothing of the library
+     */
+    public Answer editWords(Path dir, List<String> words) throws IOException {
+        return edit(dir, models.model(dir), model -> List.of(GlueEdit.parse(words, model.library())));
+    }
+
+    private Answer edit(Path dir, PluginModel model, Function<PluginModel, List<GlueEdit>> edits) throws IOException {
+        List<GlueEdit> chosen = edits.apply(model);
+        List<String> lines = new ArrayList<>();
+        GlueEdits session = GlueEdits.open(model);
+        boolean left = false;
+        for (GlueEdit edit : chosen) {
+            try {
+                lines.add(session.apply(edit).map(line -> "Wrote " + line).orElse(edit.shown() + ": so already."));
+            } catch (IllegalStateException e) {
+                lines.add("Left " + edit.shown() + ": " + e.getMessage());
+                left = true;
+            }
+        }
+        List<GlueEdits.Written> written = session.write();
+        if (written.isEmpty()) {
+            lines.add("Nothing to change.");
+            return new Answer(lines, !left && CheckFile.read(PluginModules.local(dir)).apply(model).clean());
+        }
+        CheckFile.Result after;
+        try {
+            after = result(dir);
+        } catch (IOException | RuntimeException e) {
+            GlueEdits.restore(written);
+            lines.add("Put every file back: " + (e.getMessage() != null ? e.getMessage() : e));
+            return new Answer(lines, false);
+        }
+        lines.addAll(text(after));
+        return new Answer(lines, !left && after.clean());
     }
 
     /** The report's lines: each kind's gaps under its name, then the stale dismissals, then the count. */

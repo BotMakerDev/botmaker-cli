@@ -6,6 +6,7 @@ package com.botmaker.cli;
 import com.botmaker.cli.engine.CheckFile;
 import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
+import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.GlueEdits;
 import com.botmaker.cli.engine.PluginModel;
 import com.botmaker.cli.engine.Point;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -166,6 +168,172 @@ class PluginModelTest {
                 List.of("reach", "Greeting", "to", "loudly"), example.model().library()));
         assertThrows(IllegalArgumentException.class, () -> Point.parse(
                 List.of("exclusive", "Greeting", "to", "gone"), example.model().library()));
+    }
+
+    @Test
+    void the_palette_edits_compile_show_and_hold_once(@TempDir Path work) throws IOException {
+        Example example = Example.write(work);
+
+        once(example, "show DemoApi::internalHelper", m -> m.glue().hidden().isEmpty());
+        once(example, "hide DemoApi::internalHelper kept for the plugin's own tests",
+                m -> m.glue().hidden().stream().anyMatch(h -> h.endsWith("DemoApi#internalHelper")));
+        String label = once(example, "label DemoApi::greet Say hello", m -> true);
+        assertTrue(label.contains(".label((Ref.Of1<String, String>) DemoApi::greet, \"Say hello\")"), label);
+        String relabel = once(example, "label DemoApi::greet Hello", m -> true);
+        assertTrue(relabel.contains("DemoApi::greet, \"Hello\")") && !relabel.contains("Say hello"),
+                relabel);
+        assertTrue(once(example, "entry-point DemoApi::greet on", m -> true).contains(".entryPoint("));
+        assertTrue(!once(example, "entry-point DemoApi::greet off", m -> true).contains(".entryPoint("));
+        once(example, "drop DemoApi", m -> m.glue().offered().isEmpty());
+        String offered = once(example, "offer DemoApi util",
+                m -> m.glue().offered().stream().anyMatch(o -> o.endsWith(".DemoApi")));
+        assertTrue(offered.contains("Category.of(\"util\")"), offered);
+    }
+
+    @Test
+    void the_type_edits_compile_show_and_hold_once(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, PluginModelTest::grow);
+        String world = "Greeting::world()";
+        assertTrue(unshaped(example, "world", "()"), () -> example.model().gaps().toString());
+
+        once(example, "add-shape " + world, m -> !unshaped(example, "world", "()"));
+        once(example, "remove-shape " + world, m -> unshaped(example, "world", "()"));
+        assertTrue(once(example, "lead Greeting::world(Ljava/lang/String;)", m -> true)
+                .contains(".byDefault((Ref.Of1<String, Greeting>) Greeting::world)"));
+        String lead = once(example, "lead " + world, m -> true);
+        assertTrue(lead.contains(".byDefault((Ref.Of0<Greeting>) Greeting::world)") && !lead.contains("Of1<String, Greeting>"),
+                lead);
+        assertTrue(once(example, "fills " + world + " The world", m -> true)
+                .contains(".fills((Ref.Of0<Greeting>) Greeting::world, \"The world\")"));
+
+        GlueEdits refused = GlueEdits.open(example.model());
+        IllegalStateException only = assertThrows(IllegalStateException.class, () -> refused.apply(
+                GlueEdit.parse(List.of("remove-shape", "Greeting::to"), example.model().library())));
+        assertTrue(only.getMessage().contains("only shape"), only::getMessage);
+    }
+
+    @Test
+    void a_fact_and_a_dismissal_come_off_as_they_went_on(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, PluginModelTest::grow);
+        GlueEdits pointed = GlueEdits.open(example.model());
+        pointed.point(Point.parse(List.of("exclusive", "Greeting", "Greeting::times(I)", "loudly"),
+                example.model().library()));
+        pointed.write();
+
+        String schema = once(example, "remove-fact exclusive Greeting Greeting::times(I) loudly", m -> true);
+        assertTrue(schema.contains("CallSchema.of(Greeting.class)") && !schema.contains(".exclusive("), schema);
+
+        Gap gap = example.model().gaps().getFirst();
+        once(example, "dismiss " + gap.member() + " written by the host unaided",
+                m -> !checked(example).gaps().contains(gap));
+        once(example, "dismiss " + gap.member() + " written by hand", m -> !checked(example).gaps().contains(gap));
+        assertEquals(1, Files.readAllLines(example.module().resolve(CheckFile.PATH)).size());
+        once(example, "undismiss " + gap.member(), m -> checked(example).gaps().contains(gap));
+    }
+
+    @Test
+    void an_edit_whose_rebuild_fails_puts_every_file_back(@TempDir Path work) throws IOException {
+        Example example = Example.write(work);
+        Path palette = files(example.module().resolve("src/main/java")).stream()
+                .filter(p -> p.getFileName().toString().endsWith("Palette.java")).findFirst().orElseThrow();
+        String before = read(palette);
+        int[] reads = new int[1];
+        PluginEngine engine = new PluginEngine(dir -> {
+            if (reads[0]++ > 0) {
+                throw new IOException("BUILD FAILURE: cannot find symbol");
+            }
+            return example.model();
+        });
+
+        PluginEngine.Answer answer = engine.editWords(example.module().getParent(),
+                List.of("label", "DemoApi::greet", "Hi"));
+
+        assertEquals(before, read(palette));
+        assertTrue(answer.lines().getFirst().startsWith("Wrote label("), answer::text);
+        assertEquals("Put every file back: BUILD FAILURE: cannot find symbol", answer.lines().getLast());
+        assertTrue(!answer.clean());
+    }
+
+    @Test
+    void an_edit_left_unwritten_is_no_clean_answer_and_one_session_writes_an_edit_once(@TempDir Path work)
+            throws IOException {
+        Example example = Example.write(work);
+        PluginEngine engine = new PluginEngine(dir -> example.model());
+
+        PluginEngine.Answer left = engine.editWords(example.module().getParent(),
+                List.of("lead", "DemoApi::greet"));
+        assertTrue(left.lines().getFirst().startsWith("Left lead DemoApi::greet: "), left::text);
+        assertTrue(!left.clean(), left::text);
+
+        GlueEdit label = GlueEdit.parse(List.of("label", "DemoApi::greet", "Hi"), example.model().library());
+        PluginEngine.Answer twice = engine.edit(example.module().getParent(), List.of(label, label));
+        assertTrue(twice.lines().get(1).endsWith(": so already."), twice::text);
+        String palette = read(files(example.module().resolve("src/main/java")).stream()
+                .filter(p -> p.getFileName().toString().endsWith("Palette.java")).findFirst().orElseThrow());
+        assertEquals(1, palette.split("\\.label\\(", -1).length - 1, palette);
+
+        PluginEngine.Answer hide = engine.editWords(example.module().getParent(),
+                List.of("hide", "DemoApi::greet"));
+        assertTrue(hide.lines().getFirst().startsWith("Left hide DemoApi::greet: ")
+                && hide.lines().getFirst().contains("is labelled"), hide::text);
+        assertTrue(!hide.clean());
+    }
+
+    @Test
+    void an_edit_is_read_from_its_words(@TempDir Path work) throws IOException {
+        Example example = Example.write(work);
+        var library = example.model().library();
+
+        GlueEdit hide = GlueEdit.parse(List.of("hide", "DemoApi::greet", "not", "for", "bots"), library);
+        assertEquals(new GlueEdit.Hide(((GlueEdit.Hide) hide).member(), "not for bots"), hide);
+        assertEquals("hide DemoApi::greet", hide.shown());
+        assertTrue(GlueEdit.parse(List.of("dismiss", "Greeting", "a", "reason"), library)
+                instanceof GlueEdit.Dismiss d && d.member().isType());
+        assertThrows(IllegalArgumentException.class, () -> GlueEdit.parse(List.of("entry-point",
+                "DemoApi::greet", "maybe"), library));
+        assertThrows(IllegalArgumentException.class, () -> GlueEdit.parse(List.of("show", "DemoApi::greet",
+                "extra"), library));
+        IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class,
+                () -> GlueEdit.parse(List.of("rename", "x"), library));
+        assertTrue(unknown.getMessage().contains("hide <member> [why…]"), unknown::getMessage);
+    }
+
+    /**
+     * Applies the edit {@code words} name, writes it, compiles the plugin and checks {@code shows} of its model; then
+     * applies it again on the written glue, which writes nothing.
+     *
+     * @return the text of the files the edit wrote, joined
+     */
+    private static String once(Example example, String words, Predicate<PluginModel> shows)
+            throws IOException {
+        GlueEdit edit = GlueEdit.parse(List.of(words.split(" ")), example.model().library());
+        GlueEdits first = GlueEdits.open(example.model());
+        assertTrue(first.apply(edit).isPresent(), words);
+        List<GlueEdits.Written> written = first.write();
+        assertTrue(!written.isEmpty(), words);
+        example.compile();
+        PluginModel model = example.model();
+        assertTrue(shows.test(model), () -> words + ": " + model.glue());
+
+        GlueEdits second = GlueEdits.open(model);
+        assertEquals(Optional.empty(), second.apply(GlueEdit.parse(List.of(words.split(" ")), model.library())),
+                words);
+        assertEquals(List.of(), second.write(), words);
+        return written.stream().map(w -> read(w.file()).replaceAll("\\s+", " ").replace("( (", "(("))
+                .collect(Collectors.joining("\n"));
+    }
+
+    private static boolean unshaped(Example example, String name, String parameters) {
+        return example.model().gaps().stream().anyMatch(g -> g.kind() == GapKind.UNSHAPED_FACTORY
+                && g.member().name().equals(name) && g.member().parameters().equals(parameters));
+    }
+
+    private static CheckFile.Result checked(Example example) {
+        try {
+            return CheckFile.read(example.module()).apply(example.model());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
