@@ -56,17 +56,22 @@ import java.util.stream.Stream;
  * @param hidden        {@code owner#name} of each member the palette hides; hidden goes by name, as the host's does
  * @param paletteNamed  methods any palette step names ({@code fills}, {@code entryPoint}, …)
  * @param refConstants  methods a {@code Ref} field holds
+ * @param steps         every step of the glue where it is written, for the plugin window ({@link GlueStep})
  */
 public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called, Set<String> declared, Set<String> offered,
-                   Set<String> hidden, Set<Member> paletteNamed, Set<Member> refConstants) {
+                   Set<String> hidden, Set<Member> paletteNamed, Set<Member> refConstants, List<GlueStep> steps) {
 
     /** The glue of the sources under {@code sourceRoot}, bound against {@code classpath}. */
     public static Glue read(Path sourceRoot, List<String> classpath) {
         Reader reader = new Reader();
-        parse(sourceRoot, classpath, (file, unit) -> unit.accept(reader));
+        GlueStep.Reader steps = new GlueStep.Reader(sourceRoot);
+        parse(sourceRoot, classpath, (file, unit) -> {
+            unit.accept(reader);
+            steps.read(file, unit);
+        });
         return new Glue(Set.copyOf(reader.shapes), Set.copyOf(reader.referenced),Set.copyOf(reader.called), Set.copyOf(reader.declared),
                 Set.copyOf(reader.offered), Set.copyOf(reader.hidden), Set.copyOf(reader.paletteNamed),
-                Set.copyOf(reader.refConstants));
+                Set.copyOf(reader.refConstants), steps.steps());
     }
 
     /** Hands each {@code .java} file under {@code sourceRoot} to {@code each}, parsed with bindings. */
@@ -87,7 +92,7 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
                 }, null);
     }
 
-    private static final class Reader extends ASTVisitor {
+    static final class Reader extends ASTVisitor {
 
         final Set<Member> shapes = new HashSet<>();
         final Set<Member> referenced = new HashSet<>();
@@ -188,7 +193,8 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
                     && (name.startsWith("writtenAs") || name.equals("builtBy") || name.equals("builtAs"));
         }
 
-        private static boolean isRef(ITypeBinding type) {
+        /** Whether {@code type} is the contract's {@code Ref} or implements it; {@link GlueStep} reads refs alike. */
+        static boolean isRef(ITypeBinding type) {
             String name = type.getBinaryName();
             if (name != null && (name.equals(Ref.class.getName()) || name.startsWith(Ref.class.getName() + "$"))) {
                 return true;

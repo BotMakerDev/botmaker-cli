@@ -367,7 +367,7 @@ class PluginModelTest {
     }
 
     /** The example with {@code .writtenAs(Greeting::to)} removed, and the one gap that leaves. */
-    private static Gap removeShape(Example example) throws IOException {
+    static Gap removeShape(Example example) throws IOException {
         Path types = files(example.module().resolve("src/main/java")).stream()
                 .filter(p -> read(p).contains(".writtenAs(Greeting::to)")).findFirst().orElseThrow();
         Files.writeString(types, read(types).replace(".writtenAs(Greeting::to)", ""));
@@ -403,7 +403,7 @@ class PluginModelTest {
     }
 
     /** The example written by {@code plugin new}'s template, its library compiled. */
-    private record Example(Path module, Path library) {
+    record Example(Path module, Path library) {
 
         static Example write(Path work) throws IOException {
             return write(work, sources -> {
@@ -447,19 +447,27 @@ class PluginModelTest {
             classpath.add(TOOLKIT);
             return PluginModel.read(module, library, classpath);
         }
+
+        /** The model with no library beside it, the library's classes still on the classpath to bind against. */
+        PluginModel modelWithoutLibrary(String why) {
+            List<Path> classpath = new ArrayList<>(base());
+            classpath.add(TOOLKIT);
+            classpath.add(library);
+            return PluginModel.withoutLibrary(module, classpath, why);
+        }
     }
 
     private static List<Path> base() {
         return Arrays.stream(System.getProperty("java.class.path").split(File.pathSeparator)).map(Path::of).toList();
     }
 
-    private static List<Path> files(Path root) throws IOException {
+    static List<Path> files(Path root) throws IOException {
         try (Stream<Path> walk = Files.walk(root)) {
             return walk.filter(p -> p.toString().endsWith(".java")).toList();
         }
     }
 
-    private static String read(Path file) {
+    static String read(Path file) {
         try {
             return Files.readString(file);
         } catch (IOException e) {

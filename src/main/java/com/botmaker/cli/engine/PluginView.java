@@ -1,0 +1,124 @@
+// SPDX-FileCopyrightText: 2026 LiQiyeDev
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+package com.botmaker.cli.engine;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * What the plugin window draws (plan {@code 2026-12-19-plugin-project.md} phase 4): the engine's model and its open
+ * gaps as plain records, by type and by kind of glue. The core sends it as is; the window keeps nothing else.
+ *
+ * @param types     each type the library has or the glue names, those with a gap first, then by name
+ * @param byKind    the same gaps and steps by kind of glue, one entry per kind, in the kinds' order
+ * @param counts    the open gaps by kind, every kind present
+ * @param stale     the dismissals of {@code check.txt} that dismiss nothing
+ * @param readOnly  the steps the window does not edit (values, windows, toolbar, editors), each with its line
+ * @param failure   why the plugin could not be read, the build's first error; empty when it was
+ * @param noLibrary why there is no library to compare, empty when there is one
+ */
+public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKind, Integer> counts,
+                         List<CheckFile.Finding> stale, List<GlueStep> readOnly, String failure, String noLibrary) {
+
+    public PluginView {
+        types = types == null ? List.of() : List.copyOf(types);
+        byKind = byKind == null ? List.of() : List.copyOf(byKind);
+        counts = counts == null ? Map.of() : Map.copyOf(counts);
+        stale = stale == null ? List.of() : List.copyOf(stale);
+        readOnly = readOnly == null ? List.of() : List.copyOf(readOnly);
+        failure = failure == null ? "" : failure;
+        noLibrary = noLibrary == null ? "" : noLibrary;
+    }
+
+    /**
+     * One type's page: its gaps and the glue about it, by tab.
+     *
+     * @param name    its binary name
+     * @param gaps    its own gaps and its members'
+     * @param shapes  its declaration and shapes ({@link GlueKind#TYPES})
+     * @param refs    the {@code Ref} constants of its members
+     * @param facts   its call facts
+     * @param palette the palette steps about it or its members
+     */
+    public record TypeView(String name, List<Gap> gaps, List<GlueStep> shapes, List<GlueStep> refs,
+                           List<GlueStep> facts, List<GlueStep> palette) {
+        public TypeView {
+            Objects.requireNonNull(name, "name");
+            gaps = gaps == null ? List.of() : List.copyOf(gaps);
+            shapes = shapes == null ? List.of() : List.copyOf(shapes);
+            refs = refs == null ? List.of() : List.copyOf(refs);
+            facts = facts == null ? List.of() : List.copyOf(facts);
+            palette = palette == null ? List.of() : List.copyOf(palette);
+        }
+    }
+
+    /** One kind's tab: its open gaps first, then the glue of that kind. */
+    public record KindView(GlueKind kind, List<Gap> gaps, List<GlueStep> steps) {
+        public KindView {
+            Objects.requireNonNull(kind, "kind");
+            gaps = gaps == null ? List.of() : List.copyOf(gaps);
+            steps = steps == null ? List.of() : List.copyOf(steps);
+        }
+    }
+
+    /** The view of {@code model}, {@code result} its gaps less the dismissed ones. */
+    public static PluginView of(PluginModel model, CheckFile.Result result) {
+        List<GlueStep> steps = model.glue().steps().stream()
+                .sorted(Comparator.comparing(GlueStep::file).thenComparingInt(GlueStep::line)).toList();
+        Set<String> names = new LinkedHashSet<>();
+        model.library().types().forEach(t -> names.add(t.name()));
+        steps.stream().filter(s -> s.kind().editable() && !s.type().isEmpty()).forEach(s -> names.add(s.type()));
+
+        List<TypeView> types = new ArrayList<>();
+        for (String name : names) {
+            types.add(new TypeView(name, result.gaps().stream().filter(g -> g.member().owner().equals(name)).toList(),
+                    of(steps, GlueKind.TYPES, name), of(steps, GlueKind.REFS, name),
+                    of(steps, GlueKind.CALL_FACTS, name), of(steps, GlueKind.PALETTE, name)));
+        }
+        types.sort(Comparator.comparing((TypeView t) -> t.gaps().isEmpty()).thenComparing(TypeView::name));
+
+        List<KindView> kinds = Arrays.stream(GlueKind.values()).filter(k -> k != GlueKind.UNKNOWN)
+                .map(k -> new KindView(k, result.gaps().stream().filter(g -> GlueKind.of(g.kind()) == k).toList(),
+                        steps.stream().filter(s -> s.kind() == k).toList()))
+                .toList();
+
+        Map<GapKind, Integer> counts = new EnumMap<>(GapKind.class);
+        Arrays.stream(GapKind.values()).filter(k -> k != GapKind.UNKNOWN).forEach(k -> counts.put(k, 0));
+        result.gaps().forEach(g -> counts.merge(g.kind(), 1, Integer::sum));
+
+        return new PluginView(types, kinds, counts, result.findings(),
+                steps.stream().filter(s -> !s.kind().editable()).toList(), "", model.noLibrary());
+    }
+
+    /** The view of a plugin that could not be read: {@code why}, its build's first error, and nothing to edit. */
+    public static PluginView failed(String why) {
+        return new PluginView(List.of(), List.of(), Map.of(), List.of(), List.of(),
+                why == null || why.isBlank() ? "the plugin could not be read" : why, "");
+    }
+
+    /**
+     * The first line of {@code message} that says what failed: a compiler's {@code [ERROR] …java:[l,c]} line when there
+     * is one, else the first {@code [ERROR]} line, else the first line.
+     */
+    public static String firstError(String message) {
+        if (message == null || message.isBlank()) {
+            return "";
+        }
+        List<String> lines = message.lines().map(String::strip).filter(l -> !l.isEmpty()).toList();
+        return lines.stream().filter(l -> l.startsWith("[ERROR]") && l.contains(".java")).findFirst()
+                .or(() -> lines.stream().filter(l -> l.startsWith("[ERROR]")).findFirst())
+                .orElse(lines.getFirst());
+    }
+
+    private static List<GlueStep> of(List<GlueStep> steps, GlueKind kind, String type) {
+        return steps.stream().filter(s -> s.kind() == kind && s.type().equals(type)).toList();
+    }
+}

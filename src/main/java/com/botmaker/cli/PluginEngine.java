@@ -9,6 +9,7 @@ import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.GlueEdits;
 import com.botmaker.cli.engine.PluginModel;
+import com.botmaker.cli.engine.PluginView;
 import com.botmaker.cli.engine.Point;
 import com.botmaker.cli.project.PluginModules;
 
@@ -64,8 +65,28 @@ public final class PluginEngine {
 
     /** {@link #result} as {@code plugin check} prints it. */
     public Answer check(Path dir) throws IOException {
-        CheckFile.Result result = result(dir);
-        return new Answer(text(result), result.clean());
+        PluginModel model = models.model(dir);
+        CheckFile.Result result = CheckFile.read(PluginModules.local(dir)).apply(model);
+        List<String> lines = new ArrayList<>();
+        if (!model.noLibrary().isEmpty()) {
+            lines.add("No library to compare: " + model.noLibrary() + ".");
+        }
+        lines.addAll(text(result));
+        // No library is never clean: a misspelled or dropped library dependency must not pass as a plugin with no gap.
+        return new Answer(lines, result.clean() && model.noLibrary().isEmpty());
+    }
+
+    /**
+     * What the plugin window draws of {@code dir}'s plugin (plan {@code 2026-12-19-plugin-project.md} phase 4); a
+     * plugin that cannot be read is a view of its build's first error, never a throw.
+     */
+    public PluginView view(Path dir) {
+        try {
+            PluginModel model = models.model(dir);
+            return PluginView.of(model, CheckFile.read(PluginModules.local(dir)).apply(model));
+        } catch (IOException | RuntimeException | LinkageError e) {
+            return PluginView.failed(PluginView.firstError(e.getMessage() != null ? e.getMessage() : e.toString()));
+        }
     }
 
     /**

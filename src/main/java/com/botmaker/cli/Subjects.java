@@ -404,7 +404,9 @@ public final class Subjects {
             }
         }
         if (library == null) {
-            throw new IOException("the plugin depends on no '" + libraryId + "', its library by the naming standard");
+            // A plugin of no library of its own (basics-plugin, whose library is the JDK) still has glue to show.
+            return PluginModel.withoutLibrary(dir, classpath, "the plugin depends on no '" + libraryId
+                    + "', its library by the naming standard, so there is no library to compare");
         }
         Path found = library;
         return PluginModel.read(dir, library, classpath.stream().filter(e -> !e.equals(found)).toList());

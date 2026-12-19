@@ -15,6 +15,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **The plugin window's view** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 4): `engine.PluginView`, the
+  model and its open gaps as plain records, by type (its gaps, shapes, refs, call facts, palette steps; gaps first)
+  and by `GlueKind` (types, palette, refs, call facts, values, windows), the counts by gap kind, the stale
+  dismissals, the read-only steps (values, windows, toolbar, editors) and the build's first error when it fails.
+  `Glue.steps` reads each step of the glue with its file and line (`GlueStep`) in the same parse.
+  `PluginEngine.view` never throws. A plugin with no library of its own (basics-plugin) is read with none
+  (`PluginModel.noLibrary`): no gap, its glue still shown, and `plugin check` says so on its first line.
 - **The engine's edits that are no gap's fix** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 3): a sealed
   `engine.GlueEdit` (hide, show, label, lead, entry point, fills, offer, drop, add and remove a shape, remove a call
   fact, dismiss and take a dismissal back), written by `GlueEdits.apply` through JDT trees or as a line of

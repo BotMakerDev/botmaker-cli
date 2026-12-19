@@ -22,8 +22,15 @@ import java.util.stream.Stream;
  *
  * <p>The engine runs no Maven: whoever reads a model resolves the library's entry and the classpath first, as
  * {@code plugin validate} does.
+ *
+ * @param noLibrary why the plugin has no library to compare (basics-plugin's is the JDK), empty when it has one: its
+ *                  glue is still read, and it has no gap
  */
-public record PluginModel(LibraryApi library, Glue glue, Path module, List<String> classpath) {
+public record PluginModel(LibraryApi library, Glue glue, Path module, List<String> classpath, String noLibrary) {
+
+    public PluginModel {
+        noLibrary = noLibrary == null ? "" : noLibrary;
+    }
 
     /**
      * Reads {@code pluginModule}'s {@code src/main/java} against its library.
@@ -34,7 +41,14 @@ public record PluginModel(LibraryApi library, Glue glue, Path module, List<Strin
     public static PluginModel read(Path pluginModule, Path library, List<Path> classpath) {
         List<String> bound = Stream.concat(Stream.of(library), classpath.stream()).map(Path::toString).toList();
         return new PluginModel(LibraryApi.read(library), Glue.read(sources(pluginModule), bound), pluginModule,
-                bound);
+                bound, "");
+    }
+
+    /** Reads {@code pluginModule}'s glue with no library beside it, {@code why} saying so. */
+    public static PluginModel withoutLibrary(Path pluginModule, List<Path> classpath, String why) {
+        List<String> bound = classpath.stream().map(Path::toString).toList();
+        return new PluginModel(new LibraryApi(List.of()), Glue.read(sources(pluginModule), bound), pluginModule,
+                bound, why);
     }
 
     /** The plugin's sources, {@code src/main/java}, which {@link GlueEdits} writes into. */
