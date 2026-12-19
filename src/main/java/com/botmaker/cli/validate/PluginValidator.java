@@ -22,7 +22,6 @@ import com.botmaker.plugin.api.value.PluginType;
 import com.botmaker.plugin.host.ContractLinks;
 import com.botmaker.plugin.host.FilledTypes;
 import com.botmaker.plugin.host.LoadedPlugin;
-import com.botmaker.plugin.host.Palettes;
 import com.botmaker.plugin.host.PluginLoader;
 import com.botmaker.plugin.host.PluginPoms;
 
@@ -273,7 +272,7 @@ public final class PluginValidator {
             surfaces.put("overlay", plugin::overlayPart);
             surfaces.put("assistant", plugin::assistantTools);
             surfaces.put("pools", plugin::pools);
-            surfaces.put("catalog", plugin::catalog);
+            surfaces.put("palette", plugin::palette);
             for (Map.Entry<String, Supplier<?>> surface : surfaces.entrySet()) {
                 try {
                     surface.getValue().get();
@@ -331,13 +330,10 @@ public final class PluginValidator {
                 continue;
             }
             if (catalog == null) {
-                problems.add(safeId(plugin) + "#catalog() returned null; return PaletteCatalog.empty()"
-                        + " to let the host discover the palette from @Palette");
+                problems.add(safeId(plugin) + "#catalog() returned null; a plugin offering nothing returns"
+                        + " PaletteCatalog.empty()");
                 continue;
             }
-            // Empty is the default, and means the host discovers the palette from the plugin's own jar —
-            // exactly as Studio does, so the validator judges the palette a user would see.
-            if (Palettes.isDefault(catalog)) catalog = Palettes.discover(plugin.getClass());
             catalog.problems().forEach(problem -> problems.add(safeId(plugin) + ": " + problem));
             for (FacadeEntry facade : catalog.facades()) {
                 facades++;
@@ -481,7 +477,7 @@ public final class PluginValidator {
                 }
                 if (value == null) {
                     // The contract's one exception: a type whose fresh form is a call the bot evaluates answers
-                    // freshCall() instead. Declared through steps it is a @Fills method, checked below; this is
+                    // freshCall() instead. Declared through steps it is a palette's fills step, checked below; this is
                     // a PluginType implemented by hand.
                     Method call;
                     try {
@@ -505,7 +501,7 @@ public final class PluginValidator {
                     fresh.put(name, value);
                 }
             }
-            // A @Fills method declares its return type as the host does: after the plugin's own, which win.
+            // A fills step declares its return type as the host does: after the plugin's own, which win.
             FilledTypes.Found filled = FilledTypes.of(plugin);
             for (FilledTypes.Filled each : filled.filled()) {
                 String name = each.type().getName();
@@ -513,7 +509,7 @@ public final class PluginValidator {
                 if (owner == null) {
                     declared.add(each.type().getSimpleName());
                 } else if (!owner.equals(id)) {
-                    problems.add(id + " fills " + name + " (@Fills " + each.call().getName() + "()), which " + owner
+                    problems.add(id + " fills " + name + " (fills " + each.call().getName() + "()), which " + owner
                             + " already declares. A host loads the first and leaves the other plugin out");
                 }
             }

@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- **`plugin validate` judges the palette a plugin's steps declare** (2026-12-19, plan `2026-12-19-plugin-engine.md`
+  phase 4): with the contract's palette annotations gone there is no discovered palette; a plugin with no `palette`
+  step offers nothing, and its `fills` steps are what `TYPES` checks.
+
 ### Added
 
 - **A plugin's artifactId ends in `-plugin`** (2026-12-19, the naming standard): `plugin validate` refuses one that

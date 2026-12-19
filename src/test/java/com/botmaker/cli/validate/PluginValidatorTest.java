@@ -48,12 +48,14 @@ class PluginValidatorTest {
      */
     private static final String GOOD_PLUGIN = """
             package p;
-            import com.botmaker.plugin.api.CatalogHolder;
             import com.botmaker.plugin.api.DeclaredPlugin;
+            import com.botmaker.plugin.api.PaletteHolder;
             import com.botmaker.plugin.api.StudioPlugin;
             import com.botmaker.plugin.api.TypeHolder;
             import com.botmaker.plugin.api.ValueHolder;
-            import com.botmaker.plugin.api.catalog.PaletteCatalog;
+            import com.botmaker.plugin.api.catalog.Category;
+            import com.botmaker.plugin.api.palette.PaletteSteps;
+            import com.botmaker.plugin.api.value.Ref;
             import com.botmaker.plugin.api.slot.ValueContext;
             import com.botmaker.plugin.api.source.ManagedValue;
             import com.botmaker.plugin.api.value.ComponentType;
@@ -63,11 +65,14 @@ class PluginValidatorTest {
             public final class GoodPlugin extends DeclaredPlugin {
                 public GoodPlugin() {
                     super(StudioPlugin.declare()
-                            .catalog(Catalog.class)
+                            .palette(Palette.class)
                             .types(Types.class).values(Values.class));
                 }
-                public static final class Catalog implements CatalogHolder {
-                    @Override public PaletteCatalog catalog() { return PaletteCatalog.of(Api.class); }
+                public static final class Palette implements PaletteHolder {
+                    @Override public PaletteSteps palette() {
+                        return PaletteSteps.of().offer(Api.class, Category.of("util", "Good"), "*", "")
+                                .hidden((Ref.Of1<String, String>) Api::helper);
+                    }
                 }
                 public static final class Types implements TypeHolder {
                     @Override public List<PluginType<?>> types() { return declaredTypes(); }
@@ -117,12 +122,9 @@ class PluginValidatorTest {
 
     private static final String GOOD_API = """
             package p;
-            import com.botmaker.plugin.api.palette.Hidden;
-            import com.botmaker.plugin.api.palette.Palette;
-            @Palette(category = "util", categoryLabel = "Good", icon = "*")
             public final class Api {
                 public static String greet(String who) { return "Hello, " + who; }
-                @Hidden public static String helper(String who) { return who; }
+                public static String helper(String who) { return who; }
             }
             """;
 
@@ -310,13 +312,13 @@ class PluginValidatorTest {
     @Test
     void a_holder_with_no_constructor_taking_nothing_fails(@TempDir Path dir) throws IOException {
         PluginSubject subject = subject(dir, GOOD_POM, GOOD_PLUGIN.replace(
-                "public static final class Catalog implements CatalogHolder {",
-                "public static final class Catalog implements CatalogHolder { public Catalog(int size) { }"),
+                "public static final class Palette implements PaletteHolder {",
+                "public static final class Palette implements PaletteHolder { public Palette(int size) { }"),
                 GOOD_API);
         CheckResult holders = result(PluginValidator.validate(subject), Check.HOLDERS);
         assertEquals(Status.FAIL, holders.status());
         assertTrue(holders.detail().getFirst().contains(
-                "p.GoodPlugin .catalog: p.GoodPlugin$Catalog needs a constructor with no arguments"),
+                "p.GoodPlugin .palette: p.GoodPlugin$Palette needs a constructor with no arguments"),
                 holders.detail()::toString);
     }
 
@@ -658,29 +660,27 @@ class PluginValidatorTest {
     // ------------------------------------------------------------------------------------------------
 
     /**
-     * A class catalogued without {@code @Palette} is a {@code problems()} entry rather than an exception —
-     * the contract collects malformed-catalog complaints instead of throwing, because no malformed catalog
-     * may be the reason a project will not open. This check is what turns that into a refusal at the one
-     * moment refusing is useful.
+     * Palette steps that contradict each other are a {@code problems()} entry rather than an exception — the
+     * contract collects malformed-catalog complaints instead of throwing, because no malformed catalog may be
+     * the reason a project will not open. This check is what turns that into a refusal at the one moment
+     * refusing is useful.
      */
     @Test
-    void a_catalogued_class_with_no_palette_annotation_fails(@TempDir Path dir) throws IOException {
-        PluginSubject subject = subject(dir, GOOD_POM, GOOD_PLUGIN,
-                GOOD_API.replace("@Palette(category = \"util\", categoryLabel = \"Good\", icon = \"*\")", ""));
-        CheckResult palette = result(PluginValidator.validate(subject), Check.PALETTE);
-        assertEquals(Status.FAIL, palette.status());
-        assertTrue(palette.detail().getFirst().contains("@Palette"), palette.detail()::toString);
-    }
-
-    /** A plugin that leaves {@code catalog()} alone is judged on the palette the host discovers from its jar. */
-    @Test
-    void a_plugin_with_no_catalog_is_judged_on_the_discovered_palette(@TempDir Path dir) throws IOException {
+    void contradicting_palette_steps_fail(@TempDir Path dir) throws IOException {
         PluginSubject subject = subject(dir, GOOD_POM, GOOD_PLUGIN.replace(
-                ".catalog(Catalog.class)", ""),
+                ".hidden((Ref.Of1<String, String>) Api::helper);",
+                ".hidden((Ref.Of1<String, String>) Api::helper).label((Ref.Of1<String, String>) Api::helper, \"Help\");"),
                 GOOD_API);
         CheckResult palette = result(PluginValidator.validate(subject), Check.PALETTE);
+        assertEquals(Status.FAIL, palette.status());
+        assertTrue(palette.detail().getFirst().contains("p.GoodPlugin$Palette"), palette.detail()::toString);
+    }
+
+    @Test
+    void the_good_plugins_palette_is_its_steps(@TempDir Path dir) throws IOException {
+        CheckResult palette = result(PluginValidator.validate(subject(dir, GOOD_POM)), Check.PALETTE);
         assertEquals(Status.PASS, palette.status(), palette.detail()::toString);
-        assertTrue(palette.detail().toString().contains("1 facade"), palette.detail()::toString);
+        assertTrue(palette.detail().toString().contains("1 facade(s), 1 member(s)"), palette.detail()::toString);
     }
 
     // ------------------------------------------------------------------------------------------------
