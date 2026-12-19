@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`PluginView.easy`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 7): the open gaps whose fix the engine
+  writes alone, each after those before it (`GlueEdits.easy`, a dry run whose session is dropped), for the window's
+  *Fix the easy ones*.
 - **`GlueEdit.Fix` and `GlueEdit.AddFact`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 6): a window fixes
   one gap (`fix <gap kind> <member>`, nothing written once the gap is gone) and adds a call fact
   (`add-fact <kind> <type> <call>…`) by an edit, like the rest; `PluginView.TypeView` lists the type's library

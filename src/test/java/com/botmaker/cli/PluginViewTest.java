@@ -37,6 +37,7 @@ class PluginViewTest {
         assertTrue(view.counts().values().stream().allMatch(c -> c == 0), view.counts()::toString);
         assertEquals(GapKind.values().length - 1, view.counts().size(), "every kind counted");
         assertTrue(view.types().stream().allMatch(t -> t.gaps().isEmpty()));
+        assertEquals(List.of(), view.easy());
 
         PluginView.TypeView greeting = type(view, ".Greeting");
         assertEquals(List.of("value", "writtenAs"), greeting.shapes().stream().map(GlueStep::step).toList());
@@ -77,6 +78,9 @@ class PluginViewTest {
         assertEquals(1, first.gaps().size());
         assertEquals(1, view.counts().get(GapKind.UNSHAPED_FACTORY));
         assertEquals(1, view.byKind().getFirst().gaps().size(), "a shape's gap is the types tab's");
+        assertEquals(first.gaps(), view.easy(), "a missing shape the engine writes alone");
+        assertEquals(first.gaps(), CheckFile.read(example.module()).apply(example.model()).gaps(),
+                "the dry run saved nothing");
     }
 
     @Test

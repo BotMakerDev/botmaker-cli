@@ -196,6 +196,35 @@ public final class GlueEdits {
     }
 
     /**
+     * The gaps of {@code gaps} whose fix the engine writes alone, each after those before it, as one edit fixing them
+     * all would (plan {@code 2026-12-19-plugin-project.md} phase 7, the window's *Fix the easy ones*). Nothing is
+     * saved: the fixes are written into a session that is dropped.
+     */
+    public static List<Gap> easy(PluginModel model, List<Gap> gaps) {
+        if (gaps.isEmpty()) {
+            return List.of();
+        }
+        GlueEdits session;
+        try {
+            session = open(model);
+        } catch (RuntimeException unreadable) {
+            // The view still shows the gaps; with no dry run, none is offered as easy.
+            return List.of();
+        }
+        List<Gap> easy = new ArrayList<>();
+        for (Gap gap : gaps) {
+            try {
+                if (!session.fix(gap).isEmpty()) {
+                    easy.add(gap);
+                }
+            } catch (RuntimeException e) {
+                // Not easy: the person fixes it, its reason shown when they try.
+            }
+        }
+        return List.copyOf(easy);
+    }
+
+    /**
      * Writes {@code point} as its step on the type's {@code CallSchema}, a new schema in {@link #REFS} when the
      * plugin has none.
      *

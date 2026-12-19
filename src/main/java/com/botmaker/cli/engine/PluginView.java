@@ -27,9 +27,11 @@ import java.util.Set;
  * @param readOnly  the steps the window does not edit (values, windows, toolbar, editors), each with its line
  * @param failure   why the plugin could not be read, the build's first error; empty when it was
  * @param noLibrary why there is no library to compare, empty when there is one
+ * @param easy      the open gaps whose fix the engine writes alone, in order: the Overview's <i>Fix the easy ones</i>
  */
 public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKind, Integer> counts,
-                         List<CheckFile.Finding> stale, List<GlueStep> readOnly, String failure, String noLibrary) {
+                         List<CheckFile.Finding> stale, List<GlueStep> readOnly, String failure, String noLibrary,
+                         List<Gap> easy) {
 
     public PluginView {
         types = types == null ? List.of() : List.copyOf(types);
@@ -39,6 +41,7 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
         readOnly = readOnly == null ? List.of() : List.copyOf(readOnly);
         failure = failure == null ? "" : failure;
         noLibrary = noLibrary == null ? "" : noLibrary;
+        easy = easy == null ? List.of() : List.copyOf(easy);
     }
 
     /**
@@ -101,13 +104,14 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
         result.gaps().forEach(g -> counts.merge(g.kind(), 1, Integer::sum));
 
         return new PluginView(types, kinds, counts, result.findings(),
-                steps.stream().filter(s -> !s.kind().editable()).toList(), "", model.noLibrary());
+                steps.stream().filter(s -> !s.kind().editable()).toList(), "", model.noLibrary(),
+                GlueEdits.easy(model, result.gaps()));
     }
 
     /** The view of a plugin that could not be read: {@code why}, its build's first error, and nothing to edit. */
     public static PluginView failed(String why) {
         return new PluginView(List.of(), List.of(), Map.of(), List.of(), List.of(),
-                why == null || why.isBlank() ? "the plugin could not be read" : why, "");
+                why == null || why.isBlank() ? "the plugin could not be read" : why, "", List.of());
     }
 
     /**
