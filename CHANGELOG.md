@@ -15,6 +15,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- **`botmaker plugin fix`** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 7): writes the fix of each gap
+  `plugin check` lists, or of each `--gap <member>`, through JDT trees: a factory gets a part,
+  `ComponentType.part(Owner.class).writtenAs(Owner::factory)`, in the `TypeHolder`'s `components()`; a member named
+  nowhere gets a typed `Ref` constant in `LibraryRefs` beside the plugin's class; a type left out of the palette gets an
+  `offer` step. `--point <kind> <type> <call>…` writes a fact about a type's calls (`exclusive`, `after`, `implies`,
+  `converts`, `cleared-on`) as its `CallSchema` step, once: a second run changes nothing. The plugin is built again
+  after; if it no longer compiles, every file is put back.
+
 - **`botmaker plugin check`** (2026-12-19, plan `2026-12-19-plugin-engine.md` phase 6): builds the plugin from its
   repository's aggregator (so the sibling library is read from its sources, not a stale local jar), finds its library
   by the naming standard (`<name>` beside `<name>-plugin`), and prints the engine's gaps grouped by kind, or `--json`

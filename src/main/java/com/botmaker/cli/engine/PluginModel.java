@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -22,7 +23,7 @@ import java.util.stream.Stream;
  * <p>The engine runs no Maven: whoever reads a model resolves the library's entry and the classpath first, as
  * {@code plugin validate} does.
  */
-public record PluginModel(LibraryApi library, Glue glue) {
+public record PluginModel(LibraryApi library, Glue glue, Path module, List<String> classpath) {
 
     /**
      * Reads {@code pluginModule}'s {@code src/main/java} against its library.
@@ -32,7 +33,18 @@ public record PluginModel(LibraryApi library, Glue glue) {
      */
     public static PluginModel read(Path pluginModule, Path library, List<Path> classpath) {
         List<String> bound = Stream.concat(Stream.of(library), classpath.stream()).map(Path::toString).toList();
-        return new PluginModel(LibraryApi.read(library), Glue.read(pluginModule.resolve("src/main/java"), bound));
+        return new PluginModel(LibraryApi.read(library), Glue.read(sources(pluginModule), bound), pluginModule,
+                bound);
+    }
+
+    /** The plugin's sources, {@code src/main/java}, which {@link GlueEdits} writes into. */
+    static Path sources(Path pluginModule) {
+        return pluginModule.resolve("src/main/java");
+    }
+
+    /** The library type of that binary name. */
+    Optional<LibraryType> type(String name) {
+        return library.types().stream().filter(t -> t.name().equals(name)).findFirst();
     }
 
     /** Every gap, type by type in name order, a type's own gaps before its members'. */
@@ -103,7 +115,7 @@ public record PluginModel(LibraryApi library, Glue glue) {
     }
 
     /** Whether the palette hides it: by its type and name, as {@code PaletteSteps.hidden} looks it up. */
-    private boolean hidden(LibraryType type, LibraryMember member) {
+    boolean hidden(LibraryType type, LibraryMember member) {
         return glue.hidden().contains(type.name() + "#" + member.id().name());
     }
 }

@@ -258,6 +258,17 @@ class CommandLineTest {
         assertFalse(parse("plugin", "check").subcommand().subcommand().hasMatchedOption("--json"));
     }
 
+    /** `plugin fix` takes gaps by member, and a point's words after its option. */
+    @Test
+    void fix_takes_gaps_and_a_point() {
+        ParseResult verb = parse("plugin", "fix", "mine", "--gap", "com.acme.A#a()V", "--gap", "com.acme.B",
+                "--point", "exclusive", "Button", "Button::hold", "Button::gesture").subcommand().subcommand();
+        assertEquals("mine", verb.matchedPositionalValue(0, ""));
+        assertEquals(List.of("com.acme.A#a()V", "com.acme.B"), verb.matchedOptionValue("--gap", List.of()));
+        assertEquals(List.of("exclusive", "Button", "Button::hold", "Button::gesture"),
+                verb.matchedOptionValue("--point", List.of()));
+    }
+
     /** The option `botmaker plugin run` passes to Studio as a named JavaFX parameter. */
     @Test
     void run_takes_a_project_name() {

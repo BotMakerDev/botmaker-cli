@@ -38,6 +38,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
 /**
@@ -61,23 +62,29 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
 
     /** The glue of the sources under {@code sourceRoot}, bound against {@code classpath}. */
     public static Glue read(Path sourceRoot, List<String> classpath) {
+        Reader reader = new Reader();
+        parse(sourceRoot, classpath, (file, unit) -> unit.accept(reader));
+        return new Glue(Set.copyOf(reader.shapes), Set.copyOf(reader.referenced),Set.copyOf(reader.called), Set.copyOf(reader.declared),
+                Set.copyOf(reader.offered), Set.copyOf(reader.hidden), Set.copyOf(reader.paletteNamed),
+                Set.copyOf(reader.refConstants));
+    }
+
+    /** Hands each {@code .java} file under {@code sourceRoot} to {@code each}, parsed with bindings. */
+    static void parse(Path sourceRoot, List<String> classpath, BiConsumer<Path, CompilationUnit> each) {
         String[] files;
         try (Stream<Path> walk = Files.walk(sourceRoot)) {
-            files = walk.filter(p -> p.toString().endsWith(".java")).map(Path::toString).toArray(String[]::new);
+            files = walk.filter(p -> p.toString().endsWith(".java")).map(Path::toString).sorted()
+                    .toArray(String[]::new);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        Reader reader = new Reader();
         SourceParser.bound(JavaLevel.LATEST, classpath, sourceRoot).createASTs(files, null, new String[0],
                 new FileASTRequestor() {
                     @Override
                     public void acceptAST(String sourceFilePath, CompilationUnit unit) {
-                        unit.accept(reader);
+                        each.accept(Path.of(sourceFilePath), unit);
                     }
                 }, null);
-        return new Glue(Set.copyOf(reader.shapes), Set.copyOf(reader.referenced),Set.copyOf(reader.called), Set.copyOf(reader.declared),
-                Set.copyOf(reader.offered), Set.copyOf(reader.hidden), Set.copyOf(reader.paletteNamed),
-                Set.copyOf(reader.refConstants));
     }
 
     private static final class Reader extends ASTVisitor {
@@ -201,31 +208,31 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
                             .map(t -> t.getErasure().getBinaryName());
         }
 
-        /** The method a reference names, seen through casts and parentheses; null for any other expression. */
-        private static Member reference(Expression expression) {
-            Expression bare = expression;
-            while (bare instanceof CastExpression || bare instanceof ParenthesizedExpression) {
-                bare = bare instanceof CastExpression cast ? cast.getExpression()
-                        : ((ParenthesizedExpression) bare).getExpression();
-            }
-            return bare instanceof MethodReference ref ? member(binding(ref)) : null;
-        }
-
-        private static IMethodBinding binding(MethodReference ref) {
-            return switch (ref.getNodeType()) {
-                case ASTNode.EXPRESSION_METHOD_REFERENCE -> ((ExpressionMethodReference) ref).resolveMethodBinding();
-                case ASTNode.TYPE_METHOD_REFERENCE -> ((TypeMethodReference) ref).resolveMethodBinding();
-                case ASTNode.CREATION_REFERENCE -> ((CreationReference) ref).resolveMethodBinding();
-                default -> null;
-            };
-        }
-
         private static void add(Set<Member> into, IMethodBinding binding) {
             Member member = member(binding);
             if (member != null) {
                 into.add(member);
             }
         }
+    }
+
+    /** The method a reference names, seen through casts and parentheses; null for any other expression. */
+    static Member reference(Expression expression) {
+        Expression bare = expression;
+        while (bare instanceof CastExpression || bare instanceof ParenthesizedExpression) {
+            bare = bare instanceof CastExpression cast ? cast.getExpression()
+                    : ((ParenthesizedExpression) bare).getExpression();
+        }
+        return bare instanceof MethodReference ref ? member(binding(ref)) : null;
+    }
+
+    private static IMethodBinding binding(MethodReference ref) {
+        return switch (ref.getNodeType()) {
+            case ASTNode.EXPRESSION_METHOD_REFERENCE -> ((ExpressionMethodReference) ref).resolveMethodBinding();
+            case ASTNode.TYPE_METHOD_REFERENCE -> ((TypeMethodReference) ref).resolveMethodBinding();
+            case ASTNode.CREATION_REFERENCE -> ((CreationReference) ref).resolveMethodBinding();
+            default -> null;
+        };
     }
 
     /** The member a binding resolves to, its generic declaration erased; null when it did not resolve. */

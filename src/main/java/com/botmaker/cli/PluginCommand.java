@@ -32,7 +32,7 @@ import java.util.concurrent.Callable;
         mixinStandardHelpOptions = true,
         synopsisSubcommandLabel = "<command>",
         subcommands = {PluginNewCommand.class, PluginDeclareCommand.class, PluginUpgradeCommand.class,
-                PluginValidateCommand.class, PluginCheckCommand.class, PluginMigrateCommand.class, PluginRunCommand.class,
+                PluginValidateCommand.class, PluginCheckCommand.class, PluginFixCommand.class, PluginMigrateCommand.class, PluginRunCommand.class,
                 PluginPublishCommand.class, PluginUnpublishCommand.class, PluginYankCommand.class,
                 PluginListCommand.class})
 final class PluginCommand implements Callable<Integer> {
