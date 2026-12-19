@@ -100,6 +100,27 @@ class AiToolTest {
     }
 
     @Test
+    void aPluginSessionKeepsItsOwnEditsAndIsToldOfPluginEngine() throws IOException {
+        List<String> claude = AiTool.CLAUDE_CODE.launch(Path.of("/opt/claude"), http(), false, AiTool.Work.PLUGIN)
+                .command();
+        List<String> denied = claude.subList(claude.indexOf("--disallowedTools") + 1,
+                claude.indexOf("--append-system-prompt"));
+        assertEquals(List.of("Bash"), denied, "only the shell is off, as asked");
+        assertTrue(claude.get(claude.indexOf("--append-system-prompt") + 1).contains("plugin_engine"));
+        assertFalse(AiTool.CLAUDE_CODE.launch(Path.of("/opt/claude"), http(), true, AiTool.Work.PLUGIN).command()
+                .contains("--disallowedTools"), "nothing denied, nothing to name");
+
+        List<String> codex = AiTool.CODEX.launch(Path.of("/opt/codex"), http(), true, AiTool.Work.PLUGIN).command();
+        assertEquals("workspace-write", codex.get(codex.indexOf("--sandbox") + 1));
+        JsonNode inline = JSON.readTree(AiTool.OPENCODE.launch(Path.of("/opt/opencode"), http(), false,
+                AiTool.Work.PLUGIN).env().get("OPENCODE_CONFIG_CONTENT"));
+        assertEquals("allow", inline.path("permission").path("edit").asText());
+        JsonNode gemini = privateJson(Path.of(AiTool.GEMINI.launch(Path.of("/opt/gemini"), http(), false,
+                AiTool.Work.PLUGIN).env().get("GEMINI_CLI_SYSTEM_SETTINGS_PATH")));
+        assertEquals(List.of("run_shell_command"), strings(gemini.path("tools").path("exclude")));
+    }
+
+    @Test
     void claudeCodeKeepsBashWhenShellCommandsAreAllowed() throws IOException {
         List<String> command = launch(AiTool.CLAUDE_CODE, true).command();
         assertFalse(command.contains("Bash"));

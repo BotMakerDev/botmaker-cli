@@ -54,8 +54,29 @@ public enum AiTool {
             + " MCP tools (read_tree, list_palette, edit_code, list_errors); direct file edits are disabled in this "
             + "session.";
 
+    private static final String PLUGIN_RULE = "You are working on a BotMaker plugin, the folder you run in: a library "
+            + "module and its -plugin module. Edit the library as ordinary Java. The plugin's glue to its library (its "
+            + "types, palette and pickers) is the " + SERVER + " MCP tool plugin_engine's: check says what is missing, "
+            + "fix and edit write it; its path is this folder's absolute path. The bot tools refuse a plugin.";
+
+    /**
+     * What a session works on (plan {@code 2026-12-19-plugin-project.md} phase 9): a bot, whose Java changes only through
+     * the MCP tools, or a plugin, whose library is the author's ordinary Java and whose glue is {@code plugin_engine}'s.
+     */
+    public enum Work {
+        /** A bot: the tool's own file edits are denied. */
+        BOT,
+        /** A plugin project: the tool keeps its own file edits (the user's call, 2026-12-19). */
+        PLUGIN
+    }
+
     /** The work rules appended to Claude Code's prompt: Studio's screen is there behind an HTTP endpoint only. */
     static String claudePrompt(Connection connection) {
+        return claudePrompt(connection, Work.BOT);
+    }
+
+    static String claudePrompt(Connection connection, Work work) {
+        if (work == Work.PLUGIN) return PLUGIN_RULE;
         return switch (connection) {
             case Connection.Http ignored -> "You are running inside BotMaker Studio. " + CLAUDE_RULE;
             case Connection.Stdio ignored -> "You are working on a BotMaker bot. " + CLAUDE_RULE;
@@ -154,6 +175,20 @@ public enum AiTool {
 
     /** One line saying how this tool is kept from writing files, for the session's status. */
     public String guard(boolean allowShell) {
+        return guard(allowShell, Work.BOT);
+    }
+
+    /** As {@link #guard(boolean)}, for {@code work}: on a plugin the tool writes files, and only the shell may be off. */
+    public String guard(boolean allowShell, Work work) {
+        if (work == Work.PLUGIN) {
+            return switch (this) {
+                case CODEX -> "workspace-write sandbox: it writes and runs commands in the plugin's folder, whatever"
+                        + " the shell box says";
+                case OPENCODE -> allowShell ? "edits allowed; shell commands ask first" : "edits allowed; shell denied";
+                case UNKNOWN -> "";
+                default -> allowShell ? "edits and shell commands allowed" : "edits allowed; shell commands denied";
+            };
+        }
         return switch (this) {
             case CLAUDE_CODE -> allowShell ? "Edit and Write denied; shell commands allowed"
                     : "Edit, Write and shell commands denied";
@@ -170,17 +205,24 @@ public enum AiTool {
      * into {@code connection.configDir()}, readable by the user only, when the tool takes one.
      */
     public Launch launch(Path executable, Connection connection, boolean allowShell) throws IOException {
+        return launch(executable, connection, allowShell, Work.BOT);
+    }
+
+    /** As {@link #launch(Path, Connection, boolean)}, for {@code work}: a plugin's session keeps its own edits. */
+    public Launch launch(Path executable, Connection connection, boolean allowShell, Work work) throws IOException {
         String exe = executable.toString();
         Path dir = connection.configDir();
+        boolean edits = work == Work.PLUGIN;
         return switch (this) {
             case CLAUDE_CODE -> {
                 Path config = writeClaudeConfig(dir.resolve("claude-mcp.json"), connection);
                 List<String> command = new ArrayList<>(List.of(exe));
-                command.addAll(claudeArguments(config, connection, allowShell ? List.of() : List.of("Bash")));
+                command.addAll(claudeArguments(config, connection, allowShell ? List.of() : List.of("Bash"), work));
                 yield new Launch(command, Map.of());
             }
             case CODEX -> {
-                List<String> command = new ArrayList<>(List.of(exe, "--sandbox", "read-only"));
+                List<String> command = new ArrayList<>(List.of(exe, "--sandbox",
+                        edits ? "workspace-write" : "read-only"));
                 String key = "mcp_servers." + SERVER;
                 yield switch (connection) {
                     case Connection.Http http -> {
@@ -196,7 +238,7 @@ public enum AiTool {
                 };
             }
             case GEMINI -> {
-                List<String> excluded = new ArrayList<>(List.of("write_file", "replace"));
+                List<String> excluded = new ArrayList<>(edits ? List.of() : List.of("write_file", "replace"));
                 if (!allowShell) excluded.add("run_shell_command");
                 Map<String, Object> server = new LinkedHashMap<>();
                 switch (connection) {
@@ -228,7 +270,7 @@ public enum AiTool {
                 // Inline config outranks the bot's own opencode.json, which the file above does not: its "bash": "ask"
                 // (BotGuard) would otherwise undo a denied shell. It holds no secret, so the environment may carry it.
                 String permission = JSON.writeValueAsString(Map.of("permission",
-                        Map.of("edit", "deny", "bash", allowShell ? "ask" : "deny")));
+                        Map.of("edit", edits ? "allow" : "deny", "bash", allowShell ? "ask" : "deny")));
                 yield new Launch(List.of(exe), Map.of("OPENCODE_CONFIG", file.toString(),
                         "OPENCODE_CONFIG_CONTENT", permission));
             }
@@ -332,11 +374,20 @@ public enum AiTool {
      * prompt.
      */
     public static List<String> claudeArguments(Path config, Connection connection, List<String> alsoDenied) {
+        return claudeArguments(config, connection, alsoDenied, Work.BOT);
+    }
+
+    /** As {@link #claudeArguments(Path, Connection, List)}; on a plugin the edit tools stay, only {@code alsoDenied} go. */
+    public static List<String> claudeArguments(Path config, Connection connection, List<String> alsoDenied, Work work) {
         List<String> args = new ArrayList<>(List.of("--mcp-config", config.toString(),
-                "--allowedTools", "mcp__" + SERVER, "--disallowedTools"));
-        args.addAll(CLAUDE_EDIT_TOOLS);
-        args.addAll(alsoDenied);
-        args.addAll(List.of("--append-system-prompt", claudePrompt(connection)));
+                "--allowedTools", "mcp__" + SERVER));
+        List<String> denied = new ArrayList<>(work == Work.PLUGIN ? List.of() : CLAUDE_EDIT_TOOLS);
+        denied.addAll(alsoDenied);
+        if (!denied.isEmpty()) {
+            args.add("--disallowedTools");
+            args.addAll(denied);
+        }
+        args.addAll(List.of("--append-system-prompt", claudePrompt(connection, work)));
         return args;
     }
 

@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`AiTool.Work`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 9): a session on a plugin (`PLUGIN`) keeps
+  the tool's own file edits (Claude Code's Edit and Write, Codex's `workspace-write`, Gemini's writing tools,
+  opencode's `edit`), only the shell being off unless allowed, and its prompt names `plugin_engine`. `BOT`, the
+  default of every existing overload, is unchanged.
+- **`PluginChecks`** (2026-12-19, same phase): `plugin publish`'s checks (`plugin validate` on the folder and on the
+  published jar) as a public `Checks`, which `CliChecks` and Studio's Publish of a plugin project both run.
 - **`PluginView.easy`** (2026-12-19, plan `2026-12-19-plugin-project.md` phase 7): the open gaps whose fix the engine
   writes alone, each after those before it (`GlueEdits.easy`, a dry run whose session is dropped), for the window's
   *Fix the easy ones*.
