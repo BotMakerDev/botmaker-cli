@@ -9,6 +9,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A tile names its category, an edit its type** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 4):
+  `PluginView.Shelf` gains `category`, the id `TypeView.category()` names (empty for values and windows), and
+  `GlueEdit.type()` gives the binary name of the type an edit is about, so the plugin window filters by a clicked tile
+  and sorts by last edited.
 - **An edit answers in one line and tells its stages** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md`
   phase 2): `PluginEngine.Answer.summary()` says what the edit did in one line — the first edit written and how many
   more, the first one left, and the gap count when it moved (`Wrote label(Api::greet) — 277 gaps to 276`); a rebuild

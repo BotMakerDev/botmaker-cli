@@ -148,10 +148,15 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
         }
     }
 
-    /** One tile of what a bot's author gets: a palette category, or values, or windows, with how many it holds. */
-    public record Shelf(String label, int count) {
+    /**
+     * One tile of what a bot's author gets: a palette category, or values, or windows, with how many it holds.
+     *
+     * @param category the category's id, which {@link TypeView#category()} names; empty for values and windows
+     */
+    public record Shelf(String label, int count, String category) {
         public Shelf {
             Objects.requireNonNull(label, "label");
+            category = category == null ? "" : category;
         }
     }
 
@@ -187,9 +192,10 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
             categories.merge(type.category(), offered, Integer::sum);
         }
         List<Shelf> shelves = new ArrayList<>();
-        categories.forEach((id, count) -> shelves.add(new Shelf(Category.of(id).label(), count)));
+        categories.forEach((id, count) -> shelves.add(new Shelf(Category.of(id).label(), count, id)));
         for (GlueKind kind : List.of(GlueKind.VALUES, GlueKind.WINDOWS)) {
-            shelves.add(new Shelf(kind.displayName(), (int) readOnly.stream().filter(s -> s.kind() == kind).count()));
+            shelves.add(new Shelf(kind.displayName(), (int) readOnly.stream().filter(s -> s.kind() == kind).count(),
+                    ""));
         }
         return shelves.stream().filter(s -> s.count() > 0).toList();
     }

@@ -8,6 +8,7 @@ import com.botmaker.cli.engine.CheckFile;
 import com.botmaker.cli.engine.Gap;
 import com.botmaker.cli.engine.GapKind;
 import com.botmaker.cli.engine.GapStatus;
+import com.botmaker.cli.engine.GlueEdit;
 import com.botmaker.cli.engine.GlueKind;
 import com.botmaker.cli.engine.GlueStep;
 import com.botmaker.cli.engine.LibraryApi;
@@ -184,11 +185,21 @@ class PluginViewTest {
         assertTrue(api.members().stream().anyMatch(m -> api.paletteState(m.id()) == PluginView.PaletteState.OFFERED),
                 api.members()::toString);
         List<PluginView.Shelf> shelves = view.inventory();
-        assertTrue(shelves.stream().anyMatch(s -> s.label().equals(Category.of("util").label()) && s.count() > 0),
-                shelves::toString);
+        assertTrue(shelves.stream().anyMatch(s -> s.label().equals(Category.of("util").label()) && s.count() > 0
+                && s.category().equals("util")), shelves::toString);
         assertTrue(shelves.stream().anyMatch(s -> s.label().equals(GlueKind.VALUES.displayName())), shelves::toString);
         assertTrue(shelves.stream().anyMatch(s -> s.label().equals(GlueKind.WINDOWS.displayName())), shelves::toString);
         assertEquals(List.of(), view.next(), "the example owes nothing");
+    }
+
+    @Test
+    void an_edit_names_the_type_it_is_about() {
+        Member open = new Member("a.Greeting", "open", "()La/Greeting;");
+
+        assertEquals("a.Greeting", new GlueEdit.Hide(open, "").type());
+        assertEquals("a.Other", new GlueEdit.Offer("a.Other", "util").type());
+        assertEquals("a.Greeting", new GlueEdit.Fix(new Gap(GapKind.NO_REF, open, "why")).type());
+        assertEquals("a.Greeting", new GlueEdit.Dismiss(Member.type("a.Greeting"), "kept").type());
     }
 
     @Test

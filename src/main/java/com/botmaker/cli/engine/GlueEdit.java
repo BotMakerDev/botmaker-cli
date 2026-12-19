@@ -74,6 +74,27 @@ public sealed interface GlueEdit {
     /** The edit as {@code --edit} words it, its member as a person writes it. */
     String shown();
 
+    /** The binary name of the type the edit is about: the plugin window's <i>last edited</i> order. */
+    default String type() {
+        return switch (this) {
+            case Hide e -> e.member().owner();
+            case Show e -> e.member().owner();
+            case Label e -> e.member().owner();
+            case Lead e -> e.member().owner();
+            case EntryPoint e -> e.member().owner();
+            case Fills e -> e.factory().owner();
+            case Offer e -> e.owner();
+            case Drop e -> e.owner();
+            case AddShape e -> e.factory().owner();
+            case RemoveShape e -> e.factory().owner();
+            case RemoveFact e -> e.point().owner();
+            case AddFact e -> e.point().owner();
+            case Fix e -> e.gap().member().owner();
+            case Dismiss e -> e.member().owner();
+            case Undismiss e -> e.member().owner();
+        };
+    }
+
     /** Keeps the member's name out of the palette ({@code hidden}), {@code why} in the author's words, blank for none. */
     record Hide(Member member, String why) implements GlueEdit {
         public Hide {
