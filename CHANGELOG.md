@@ -19,7 +19,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   member (`Condition.xor(Condition...)`) is cast too, a bare reference matching `writtenAs` at every arity; a member
   declaring a checked exception is no easy fix, its fix refused with why (`Ref`'s `call` declares none). A factory
   named by `Ref.member(Owner.class, "name", …)` counts as written (the SDK's `CaptureSource.region`), and one with a
-  static and an instance form of one arity is no easy fix, a bare reference to it being ambiguous.
+  static and an instance form of one arity is no easy fix, a bare reference to it being ambiguous. A shape is
+  refused before it is written when `writtenAs` could not read its parts back by name (`Area.between(found)` with no
+  `found()`, an instance or varargs factory, no `-parameters`): such glue compiled and then failed the plugin's
+  class load.
 
 - **A tile names its category, an edit its type** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 4):
   `PluginView.Shelf` gains `category`, the id `TypeView.category()` names (empty for values and windows), and

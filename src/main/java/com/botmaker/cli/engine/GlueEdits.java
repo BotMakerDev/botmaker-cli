@@ -378,6 +378,11 @@ public final class GlueEdits {
     // --- the three fixes ------------------------------------------------------------------------------------------
 
     private String shape(LibraryType type, LibraryMember factory) {
+        if (!factory.unread().isEmpty()) {
+            // writtenAs reads each part by its parameter's name; the declaration would fail the plugin's class load.
+            throw new IllegalStateException(shown(factory.id()) + " cannot be read back by writtenAs: "
+                    + factory.unread() + "; write the shape with an accessor per part");
+        }
         Found holder = implementing(TypeHolder.class.getName(), type.name()).orElseThrow(() ->
                 new IllegalStateException(
                 "the plugin declares no TypeHolder (.types(…)): declare one, then fix again"));

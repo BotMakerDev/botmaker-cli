@@ -3,10 +3,15 @@
 
 package com.botmaker.cli.engine;
 
+import io.github.classgraph.ArrayTypeSignature;
+import io.github.classgraph.BaseTypeSignature;
 import io.github.classgraph.ClassGraph;
 import io.github.classgraph.ClassInfo;
+import io.github.classgraph.ClassRefTypeSignature;
 import io.github.classgraph.MethodInfo;
+import io.github.classgraph.MethodParameterInfo;
 import io.github.classgraph.ScanResult;
+import io.github.classgraph.TypeSignature;
 
 import java.io.IOException;
 import java.lang.classfile.Attributes;
@@ -50,16 +55,21 @@ public record LibraryApi(List<LibraryType> types) {
      *                  ({@code <G:Ljava/lang/Object;>(Lcom/x/Params$Of<TG;…>;)Lcom/x/Do;}), empty when it has none
      * @param varargs   whether its last parameter is varargs, which a bare reference matches at every arity
      * @param throwing  a checked exception it declares, empty when none: no {@code Ref} can name such a method
+     * @param unread    why {@code writtenAs} cannot read its parts back by name, as {@code CallShape} reads them (a
+     *                  public no-argument {@code part()}, or {@code isPart()} for a boolean, per parameter); empty
+     *                  when it can
      */
-    public record LibraryMember(Member id, Role role, String signature, boolean varargs, String throwing) {
+    public record LibraryMember(Member id, Role role, String signature, boolean varargs, String throwing,
+                                String unread) {
 
         public LibraryMember {
             signature = signature == null ? "" : signature;
             throwing = throwing == null ? "" : throwing;
+            unread = unread == null ? "" : unread;
         }
 
         public LibraryMember(Member id, Role role) {
-            this(id, role, "", false, "");
+            this(id, role, "", false, "", "");
         }
 
         /** Whether the method declares type variables of its own, which javac infers from a target only. */
@@ -108,9 +118,73 @@ public record LibraryApi(List<LibraryType> types) {
             String descriptor = method.getTypeDescriptorString();
             members.add(new LibraryMember(new Member(type.getName(), method.getName(), descriptor),
                     role(scan, type, method, MethodTypeDesc.ofDescriptor(descriptor)),
-                    signatures.get(method.getName() + descriptor), method.isVarArgs(), checked(scan, method)));
+                    signatures.get(method.getName() + descriptor), method.isVarArgs(), checked(scan, method),
+                    unread(scan, type, method)));
         }
         return List.copyOf(members);
+    }
+
+    /** Why {@code type}'s values cannot be read back through {@code factory}'s parameter names; empty when they can. */
+    private static String unread(ScanResult scan, ClassInfo type, MethodInfo factory) {
+        if (!factory.isStatic() && !factory.isConstructor()) {
+            return "it is an instance method, whose receiver has no name to read it by";
+        }
+        if (factory.isVarArgs()) {
+            return "it is varargs";
+        }
+        for (MethodParameterInfo parameter : factory.getParameterInfo()) {
+            String name = parameter.getName();
+            if (name == null) {
+                return "it was compiled without -parameters, so its parts have no names";
+            }
+            String part = parameter.getTypeDescriptor().toString();
+            if (!readable(scan, type, name, parameter.getTypeDescriptor())) {
+                return "its part " + name + " has no reader: " + type.getName() + " needs a public " + name
+                        + "() answering a " + part;
+            }
+        }
+        return "";
+    }
+
+    /** Whether {@code type} has a public no-argument {@code name()} (or {@code isName()}) answering a {@code part}. */
+    private static boolean readable(ScanResult scan, ClassInfo type, String name, TypeSignature part) {
+        String isName = "is" + Character.toUpperCase(name.charAt(0)) + name.substring(1);
+        for (MethodInfo method : type.getMethodInfo()) {
+            if ((method.getName().equals(name) || method.getName().equals(isName)) && method.isPublic()
+                    && !method.isStatic() && method.getParameterInfo().isEmpty()
+                    && assignable(scan, method.getTypeDescriptor().getResultType(), part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether a value of {@code from} goes where a {@code to} is taken, boxing aside, erasures compared. */
+    private static boolean assignable(ScanResult scan, TypeSignature from, TypeSignature to) {
+        String wanted = erasure(to);
+        String given = erasure(from);
+        if (wanted.equals(given) || wanted.equals(Object.class.getName()) && !(from instanceof BaseTypeSignature)) {
+            return true;
+        }
+        ClassInfo info = scan.getClassInfo(given);
+        if (info != null) {
+            return supertypes(info, new LinkedHashSet<>()).contains(wanted);
+        }
+        try {
+            ClassLoader platform = ClassLoader.getPlatformClassLoader();
+            return Class.forName(wanted, false, platform).isAssignableFrom(Class.forName(given, false, platform));
+        } catch (ClassNotFoundException unknown) {
+            return false;
+        }
+    }
+
+    private static String erasure(TypeSignature type) {
+        return switch (type) {
+            case BaseTypeSignature base -> base.getType().getName();
+            case ClassRefTypeSignature ref -> ref.getFullyQualifiedClassName();
+            case ArrayTypeSignature array -> array.toString();
+            default -> Object.class.getName();
+        };
     }
 
     /** The first checked exception {@code method} declares, empty when it declares none. */

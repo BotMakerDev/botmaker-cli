@@ -432,7 +432,8 @@ class PluginModelTest {
                 String text = read(greeting);
                 Files.writeString(greeting, text.substring(0, text.lastIndexOf('}'))
                         + "    public static <G> Greeting among(java.util.Map<G, java.util.List<String>> names) {\n"
-                        + "        return new Greeting(names.toString(), 1);\n    }\n}\n");
+                        + "        return new Greeting(names.toString(), 1);\n    }\n"
+                        + "    public java.util.Map<Object, java.util.List<String>> names() { return java.util.Map.of(); }\n}\n");
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             }
@@ -476,15 +477,43 @@ class PluginModelTest {
         Gap all = gaps.stream().filter(g -> g.member().name().equals("all")).findFirst().orElseThrow();
         Gap later = gaps.stream().filter(g -> g.member().name().equals("later")).findFirst().orElseThrow();
 
-        assertTrue(GlueEdits.easy(model, gaps).contains(all), gaps::toString);
-        assertTrue(!GlueEdits.easy(model, gaps).contains(later), gaps::toString);
-        GlueEdits edits = GlueEdits.open(model);
-        edits.fix(all);
-        List<GlueEdits.Written> written = edits.write();
+        List<Gap> easy = GlueEdits.easy(model, gaps);
+        assertTrue(!easy.contains(all), gaps::toString);
+        assertTrue(!easy.contains(later), gaps::toString);
+        IllegalStateException varargs = assertThrows(IllegalStateException.class,
+                () -> GlueEdits.open(model).fix(all));
+        assertTrue(varargs.getMessage().contains("varargs"), varargs.getMessage());
+        IllegalStateException throwing = assertThrows(IllegalStateException.class,
+                () -> GlueEdits.open(model).fix(later));
+        assertTrue(throwing.getMessage().contains("InterruptedException"), throwing.getMessage());
+    }
 
-        example.compile();
-        String types = read(written.getFirst().file());
-        assertTrue(types.contains("(Ref.Of1<Greeting[], Greeting>) Greeting::all"), types);
+    /**
+     * {@code writtenAs} reads a part back by its parameter's name: a factory whose parameter has no accessor
+     * ({@code Area.between(found)} with no {@code found()}) is refused before it is written, never left to fail
+     * the plugin's class load.
+     */
+    @Test
+    void a_factory_whose_parts_have_no_reader_is_not_shaped(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, sources -> {
+            try {
+                Path greeting = files(sources).stream()
+                        .filter(p -> p.getFileName().toString().equals("Greeting.java")).findFirst().orElseThrow();
+                String text = read(greeting);
+                Files.writeString(greeting, text.substring(0, text.lastIndexOf('}'))
+                        + "    public static Greeting loud(String shout) { return new Greeting(shout, 3); }\n}\n");
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        PluginModel model = example.model();
+        List<Gap> gaps = model.gaps();
+        Gap loud = gaps.stream().filter(g -> g.member().name().equals("loud")).findFirst().orElseThrow();
+
+        assertTrue(!GlueEdits.easy(model, gaps).contains(loud), gaps::toString);
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> GlueEdits.open(model).fix(loud));
+        assertTrue(refused.getMessage().contains("shout"), refused.getMessage());
     }
 
     /** Whether a member is in the palette is the author's choice: Fix the easy ones never offers it. */
