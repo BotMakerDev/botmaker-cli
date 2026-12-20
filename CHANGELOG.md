@@ -9,6 +9,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Fix the easy ones offers nothing to the palette, and a generic member's glue compiles** (2026-12-20, found
+  driving the SDK's plugin window): `GlueEdits.easy` leaves out every not-in-the-palette gap, a choice the author makes
+  (offering a type was one answer, now the author's alone). A library method with type variables of its own
+  (`<G> Do pressFirstSaying(Params.Of<G, List<String>>, Input)`) is written cast to its `Ref`, typed from its generic
+  signature (`LibraryApi.LibraryMember.signature`, read off the class file) with each type variable as its bound's
+  erasure: `(Ref.Of2<Params.Of<Object, List<String>>, Input, Do>) Do::pressFirstSaying`. A bare reference left javac
+  inferring `Object` for the step's `A, B, R`, so one such fix put every file of *Fix the easy ones* back.
+
 - **A tile names its category, an edit its type** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 4):
   `PluginView.Shelf` gains `category`, the id `TypeView.category()` names (empty for values and windows), and
   `GlueEdit.type()` gives the binary name of the type an edit is about, so the plugin window filters by a clicked tile

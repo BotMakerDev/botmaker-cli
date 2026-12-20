@@ -418,6 +418,53 @@ class PluginModelTest {
         }
     }
 
+    /**
+     * A generic factory, as the SDK's {@code <G> Do pressFirstSaying(Params.Of<G, List<String>>, Input)}: a bare
+     * {@code writtenAs(Greeting::among)} leaves javac nothing to infer {@code G} from, so the shape is cast, its type
+     * arguments kept and {@code G} standing for its bound.
+     */
+    @Test
+    void a_generic_factory_is_shaped_by_a_cast_that_compiles(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, sources -> {
+            try {
+                Path greeting = files(sources).stream()
+                        .filter(p -> p.getFileName().toString().equals("Greeting.java")).findFirst().orElseThrow();
+                String text = read(greeting);
+                Files.writeString(greeting, text.substring(0, text.lastIndexOf('}'))
+                        + "    public static <G> Greeting among(java.util.Map<G, java.util.List<String>> names) {\n"
+                        + "        return new Greeting(names.toString(), 1);\n    }\n}\n");
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        List<Gap> gaps = example.model().gaps();
+        Gap among = gaps.stream().filter(g -> g.member().name().equals("among")).findFirst().orElseThrow();
+
+        GlueEdits edits = GlueEdits.open(example.model());
+        edits.fix(among);
+        List<GlueEdits.Written> written = edits.write();
+
+        example.compile();
+        String types = read(written.getFirst().file());
+        assertTrue(types.contains("(Ref.Of1<Map<Object, List<String>>, Greeting>) Greeting::among"), types);
+        assertTrue(example.model().gaps().stream().noneMatch(g -> g.member().name().equals("among")),
+                example.model().gaps()::toString);
+    }
+
+    /** Whether a member is in the palette is the author's choice: Fix the easy ones never offers it. */
+    @Test
+    void the_easy_fixes_leave_the_palette_choices_out(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, PluginModelTest::grow);
+        PluginModel model = example.model();
+        List<Gap> gaps = model.gaps();
+        assertTrue(gaps.stream().anyMatch(g -> g.kind() == GapKind.NOT_IN_PALETTE), gaps::toString);
+
+        List<Gap> easy = GlueEdits.easy(model, gaps);
+
+        assertTrue(easy.stream().noneMatch(g -> g.kind() == GapKind.NOT_IN_PALETTE), easy::toString);
+        assertEquals(gaps.size() - 1, easy.size(), easy::toString);
+    }
+
     /** The example with {@code .writtenAs(Greeting::to)} removed, and the one gap that leaves. */
     static Gap removeShape(Example example) throws IOException {
         Path types = files(example.module().resolve("src/main/java")).stream()

@@ -8,11 +8,18 @@ import io.github.classgraph.ClassInfo;
 import io.github.classgraph.MethodInfo;
 import io.github.classgraph.ScanResult;
 
+import java.io.IOException;
+import java.lang.classfile.Attributes;
+import java.lang.classfile.ClassFile;
+import java.lang.classfile.ClassModel;
+import java.lang.classfile.MethodModel;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -36,8 +43,26 @@ public record LibraryApi(List<LibraryType> types) {
         ACTION
     }
 
-    /** A public method of a library type. */
-    public record LibraryMember(Member id, Role role) {
+    /**
+     * A public method of a library type.
+     *
+     * @param signature its generic signature as the class file holds it
+     *                  ({@code <G:Ljava/lang/Object;>(Lcom/x/Params$Of<TG;…>;)Lcom/x/Do;}), empty when it has none
+     */
+    public record LibraryMember(Member id, Role role, String signature) {
+
+        public LibraryMember {
+            signature = signature == null ? "" : signature;
+        }
+
+        public LibraryMember(Member id, Role role) {
+            this(id, role, "");
+        }
+
+        /** Whether the method declares type variables of its own, which javac infers from a target only. */
+        public boolean generic() {
+            return signature.startsWith("<");
+        }
     }
 
     /**
@@ -70,6 +95,7 @@ public record LibraryApi(List<LibraryType> types) {
 
     private static List<LibraryMember> members(ScanResult scan, ClassInfo type) {
         List<LibraryMember> members = new ArrayList<>();
+        Map<String, String> signatures = signatures(type);
         for (MethodInfo method : type.getDeclaredMethodInfo()) {
             if (!method.isPublic() || method.isSynthetic() || method.isBridge()
                     || type.isEnum() && method.isStatic() && (method.getName().equals("values")
@@ -78,9 +104,29 @@ public record LibraryApi(List<LibraryType> types) {
             }
             String descriptor = method.getTypeDescriptorString();
             members.add(new LibraryMember(new Member(type.getName(), method.getName(), descriptor),
-                    role(scan, type, method, MethodTypeDesc.ofDescriptor(descriptor))));
+                    role(scan, type, method, MethodTypeDesc.ofDescriptor(descriptor)),
+                    signatures.get(method.getName() + descriptor)));
         }
         return List.copyOf(members);
+    }
+
+    /**
+     * Each method's generic signature by name and descriptor, read off the class file's {@code Signature}
+     * attributes; empty when the class file cannot be read, so every member is then typed by its descriptor.
+     */
+    private static Map<String, String> signatures(ClassInfo type) {
+        Map<String, String> signatures = new HashMap<>();
+        try {
+            ClassModel model = ClassFile.of().parse(type.getResource().load());
+            for (MethodModel method : model.methods()) {
+                method.findAttribute(Attributes.signature()).ifPresent(signature -> signatures.put(
+                        method.methodName().stringValue() + method.methodType().stringValue(),
+                        signature.signature().stringValue()));
+            }
+        } catch (IOException | IllegalArgumentException unreadable) {
+            // Typed by descriptors alone: a generic member's fix may then not compile, said by the build.
+        }
+        return signatures;
     }
 
     private static Role role(ScanResult scan, ClassInfo type, MethodInfo method, MethodTypeDesc descriptor) {

@@ -49,6 +49,7 @@ import org.eclipse.jdt.core.dom.Type;
 import org.eclipse.jdt.core.dom.TypeDeclaration;
 import org.eclipse.jdt.core.dom.TypeLiteral;
 import org.eclipse.jdt.core.dom.VariableDeclarationFragment;
+import org.eclipse.jdt.core.dom.WildcardType;
 import org.eclipse.jdt.core.dom.rewrite.ASTRewrite;
 import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 import org.eclipse.jface.text.BadLocationException;
@@ -56,6 +57,8 @@ import org.eclipse.jface.text.Document;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.classfile.MethodSignature;
+import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.nio.file.Files;
@@ -213,6 +216,10 @@ public final class GlueEdits {
         }
         List<Gap> easy = new ArrayList<>();
         for (Gap gap : gaps) {
+            if (gap.kind().status() == GapStatus.CHOICE) {
+                // Whether a member is in the palette is the author's call: no fix is easy, offering is one answer.
+                continue;
+            }
             try {
                 if (!session.fix(gap).isEmpty()) {
                     easy.add(gap);
@@ -384,8 +391,7 @@ public final class GlueEdits {
         MethodInvocation written = ast.newMethodInvocation();
         written.setExpression(part);
         written.setName(ast.newSimpleName("writtenAs"));
-        Expression reference = reference(source, factory);
-        written.arguments().add(overloaded(type, factory) ? cast(source, factory, reference) : reference);
+        written.arguments().add(inferredReference(source, factory));
         ParameterizedType declared = ast.newParameterizedType(ast.newSimpleType(name(source,
                 DeclaredCall.class.getName())));
         declared.typeArguments().add(ast.newSimpleType(name(source, type.name())));
@@ -535,7 +541,10 @@ public final class GlueEdits {
 
     private Expression inferredReference(Source source, LibraryMember member) {
         Expression reference = reference(source, member);
-        return overloaded(libraryType(member.id().owner()), member) ? cast(source, member, reference) : reference;
+        // A generic method's own type variables are inferred from the target, which a bare reference to a generic
+        // step (writtenAs(Ref.Of2<A, B, R>)) does not give: javac would take Object for each.
+        return member.generic() || overloaded(libraryType(member.id().owner()), member)
+                ? cast(source, member, reference) : reference;
     }
 
     private Optional<String> hide(GlueEdit.Hide hide) {
@@ -1167,23 +1176,35 @@ public final class GlueEdits {
 
     /**
      * The {@code Ref} interface that types {@code member}, its erased types boxed: {@code Ref.Of1<String, Greeting>}
-     * for {@code Greeting.to(String)}, the receiver first for an instance method.
+     * for {@code Greeting.to(String)}, the receiver first for an instance method. A member with a generic signature
+     * keeps its type arguments, each of its type variables standing for its bound:
+     * {@code Ref.Of2<Params.Of<Object, List<String>>, Input, Do>} for {@code <G> Do pressFirstSaying(Params.Of<G,
+     * List<String>>, Input)}, which javac then infers with {@code G} as {@code Object}.
      */
     private Type refType(Source source, LibraryMember member) {
         AST ast = source.ast();
         MethodTypeDesc descriptor = MethodTypeDesc.ofDescriptor(member.id().descriptor());
+        MethodSignature signature = member.signature().isEmpty() ? null
+                : MethodSignature.parseFrom(member.signature());
         List<Type> arguments = new ArrayList<>();
         if (member.role() != Role.FACTORY && member.role() != Role.STATIC) {
             arguments.add(ast.newSimpleType(name(source, member.id().owner())));
         }
-        for (ClassDesc parameter : descriptor.parameterList()) {
-            arguments.add(type(source, parameter, true));
+        if (signature != null && signature.arguments().size() == descriptor.parameterCount()) {
+            for (Signature parameter : signature.arguments()) {
+                arguments.add(type(source, parameter, signature.typeParameters(), true));
+            }
+        } else {
+            for (ClassDesc parameter : descriptor.parameterList()) {
+                arguments.add(type(source, parameter, true));
+            }
         }
         boolean isVoid = descriptor.returnType().descriptorString().equals("V");
         int count = arguments.size();
         typable(member);
         if (!isVoid) {
-            arguments.add(type(source, descriptor.returnType(), true));
+            arguments.add(signature != null ? type(source, signature.result(), signature.typeParameters(), true)
+                    : type(source, descriptor.returnType(), true));
         }
         Type ref = ast.newSimpleType(ast.newName(name(source, Ref.class.getName()).getFullyQualifiedName() + "."
                 + (isVoid ? "Void" : "Of") + count));
@@ -1205,6 +1226,73 @@ public final class GlueEdits {
             throw new IllegalStateException(shown(member.id()) + " takes " + count + " values: no Ref interface"
                     + " has as many");
         }
+    }
+
+    /**
+     * {@code signature} as a type of {@code source}, its type arguments and wildcards kept; a type variable of the
+     * method ({@code variables}) is written as the erasure of its first bound, any other (the class's) as
+     * {@code Object}.
+     */
+    private Type type(Source source, Signature signature, List<Signature.TypeParam> variables, boolean boxed) {
+        AST ast = source.ast();
+        return switch (signature) {
+            case Signature.BaseTypeSig base -> type(source, ClassDesc.ofDescriptor(String.valueOf(base.baseType())),
+                    boxed);
+            case Signature.ArrayTypeSig array -> {
+                int dimensions = 0;
+                Signature element = array;
+                while (element instanceof Signature.ArrayTypeSig nested) {
+                    element = nested.componentSignature();
+                    dimensions++;
+                }
+                yield ast.newArrayType(type(source, element, variables, false), dimensions);
+            }
+            case Signature.TypeVarSig variable -> bound(source, variable.identifier(), variables, 0);
+            case Signature.ClassTypeSig named -> {
+                Type raw = ast.newSimpleType(name(source, binary(named.classDesc())));
+                if (named.typeArgs().isEmpty()) {
+                    yield raw;
+                }
+                ParameterizedType typed = ast.newParameterizedType(raw);
+                for (Signature.TypeArg argument : named.typeArgs()) {
+                    typed.typeArguments().add(typeArgument(source, argument, variables));
+                }
+                yield typed;
+            }
+        };
+    }
+
+    private Type typeArgument(Source source, Signature.TypeArg argument, List<Signature.TypeParam> variables) {
+        AST ast = source.ast();
+        return switch (argument) {
+            case Signature.TypeArg.Unbounded _ -> ast.newWildcardType();
+            case Signature.TypeArg.Bounded bounded -> {
+                Type bound = type(source, bounded.boundType(), variables, false);
+                if (bounded.wildcardIndicator() == Signature.TypeArg.Bounded.WildcardIndicator.NONE) {
+                    yield bound;
+                }
+                WildcardType wildcard = ast.newWildcardType();
+                wildcard.setBound(bound,
+                        bounded.wildcardIndicator() == Signature.TypeArg.Bounded.WildcardIndicator.EXTENDS);
+                yield wildcard;
+            }
+        };
+    }
+
+    /** The erasure of the type variable {@code identifier}'s first bound, {@code Object} when it is not the method's. */
+    private Type bound(Source source, String identifier, List<Signature.TypeParam> variables, int depth) {
+        Signature.TypeParam variable = variables.stream().filter(v -> v.identifier().equals(identifier))
+                .findFirst().orElse(null);
+        Signature first = variable == null ? null : variable.classBound()
+                .map(Signature.class::cast)
+                .or(() -> variable.interfaceBounds().stream().findFirst().map(Signature.class::cast))
+                .orElse(null);
+        return switch (first) {
+            case Signature.ClassTypeSig named -> source.ast().newSimpleType(name(source, binary(named.classDesc())));
+            case Signature.TypeVarSig other when depth < variables.size() ->
+                    bound(source, other.identifier(), variables, depth + 1);
+            case null, default -> source.ast().newSimpleType(name(source, Object.class.getName()));
+        };
     }
 
     private Type type(Source source, ClassDesc desc, boolean boxed) {
@@ -1229,8 +1317,13 @@ public final class GlueEdits {
                 default -> Character.toUpperCase(primitive.charAt(0)) + primitive.substring(1);
             }));
         }
+        return ast.newSimpleType(name(source, binary(desc)));
+    }
+
+    /** {@code Lcom/x/Params$Of;} as {@code com.x.Params$Of}. */
+    private static String binary(ClassDesc desc) {
         String descriptor = desc.descriptorString();
-        return ast.newSimpleType(name(source, descriptor.substring(1, descriptor.length() - 1).replace('/', '.')));
+        return descriptor.substring(1, descriptor.length() - 1).replace('/', '.');
     }
 
     private TypeLiteral typeLiteral(Source source, String binary) {
