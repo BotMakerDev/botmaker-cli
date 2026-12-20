@@ -25,6 +25,7 @@ import org.eclipse.jdt.core.dom.ITypeBinding;
 import org.eclipse.jdt.core.dom.MethodInvocation;
 import org.eclipse.jdt.core.dom.MethodReference;
 import org.eclipse.jdt.core.dom.ParenthesizedExpression;
+import org.eclipse.jdt.core.dom.StringLiteral;
 import org.eclipse.jdt.core.dom.SuperMethodInvocation;
 import org.eclipse.jdt.core.dom.TypeLiteral;
 import org.eclipse.jdt.core.dom.TypeMethodReference;
@@ -34,6 +35,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -234,7 +237,44 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
             bare = bare instanceof CastExpression cast ? cast.getExpression()
                     : ((ParenthesizedExpression) bare).getExpression();
         }
+        if (bare instanceof MethodInvocation call) {
+            return byParts(call);
+        }
         return bare instanceof MethodReference ref ? member(binding(ref)) : null;
+    }
+
+    /**
+     * {@code Ref.member(Owner.class, "name", Parameter.class…)}, the one factory a reference cannot name (a static
+     * and an instance method of one name and arity): the owner's method of that name and those parameters.
+     */
+    private static Member byParts(MethodInvocation call) {
+        IMethodBinding step = call.resolveMethodBinding();
+        List<?> arguments = call.arguments();
+        if (step == null || !step.getName().equals("member") || arguments.size() < 2
+                || !Ref.class.getName().equals(step.getMethodDeclaration().getDeclaringClass().getBinaryName())
+                || !(arguments.getFirst() instanceof TypeLiteral owner)
+                || !(arguments.get(1) instanceof StringLiteral name)) {
+            return null;
+        }
+        ITypeBinding type = owner.getType().resolveBinding();
+        if (type == null) {
+            return null;
+        }
+        List<String> parameters = new ArrayList<>();
+        for (Object argument : arguments.subList(2, arguments.size())) {
+            ITypeBinding parameter = argument instanceof TypeLiteral literal ? literal.getType().resolveBinding() : null;
+            if (parameter == null) {
+                return null;
+            }
+            parameters.add(parameter.getErasure().getBinaryName());
+        }
+        for (IMethodBinding method : type.getDeclaredMethods()) {
+            if (method.getName().equals(name.getLiteralValue()) && Arrays.stream(method.getParameterTypes())
+                    .map(p -> p.getErasure().getBinaryName()).toList().equals(parameters)) {
+                return member(method);
+            }
+        }
+        return null;
     }
 
     private static IMethodBinding binding(MethodReference ref) {

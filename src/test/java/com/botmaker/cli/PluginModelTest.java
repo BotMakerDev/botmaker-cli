@@ -451,6 +451,42 @@ class PluginModelTest {
                 example.model().gaps()::toString);
     }
 
+    /**
+     * A varargs factory ({@code Condition.xor(Condition...)}) is cast, a bare reference matching every arity of
+     * {@code writtenAs}; one declaring a checked exception is no easy fix, no {@code Ref} naming it.
+     */
+    @Test
+    void a_varargs_factory_is_cast_and_a_throwing_one_is_left_to_the_person(@TempDir Path work)
+            throws IOException {
+        Example example = Example.write(work, sources -> {
+            try {
+                Path greeting = files(sources).stream()
+                        .filter(p -> p.getFileName().toString().equals("Greeting.java")).findFirst().orElseThrow();
+                String text = read(greeting);
+                Files.writeString(greeting, text.substring(0, text.lastIndexOf('}'))
+                        + "    public static Greeting all(Greeting... parts) { return parts[0]; }\n"
+                        + "    public static Greeting later(String who) throws InterruptedException {\n"
+                        + "        return new Greeting(who, 1);\n    }\n}\n");
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        PluginModel model = example.model();
+        List<Gap> gaps = model.gaps();
+        Gap all = gaps.stream().filter(g -> g.member().name().equals("all")).findFirst().orElseThrow();
+        Gap later = gaps.stream().filter(g -> g.member().name().equals("later")).findFirst().orElseThrow();
+
+        assertTrue(GlueEdits.easy(model, gaps).contains(all), gaps::toString);
+        assertTrue(!GlueEdits.easy(model, gaps).contains(later), gaps::toString);
+        GlueEdits edits = GlueEdits.open(model);
+        edits.fix(all);
+        List<GlueEdits.Written> written = edits.write();
+
+        example.compile();
+        String types = read(written.getFirst().file());
+        assertTrue(types.contains("(Ref.Of1<Greeting[], Greeting>) Greeting::all"), types);
+    }
+
     /** Whether a member is in the palette is the author's choice: Fix the easy ones never offers it. */
     @Test
     void the_easy_fixes_leave_the_palette_choices_out(@TempDir Path work) throws IOException {

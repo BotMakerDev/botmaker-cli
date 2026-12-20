@@ -541,9 +541,15 @@ public final class GlueEdits {
 
     private Expression inferredReference(Source source, LibraryMember member) {
         Expression reference = reference(source, member);
+        typable(member);
+        if (receiverClash(libraryType(member.id().owner()), member)) {
+            throw new IllegalStateException(shown(member.id()) + " has a static and an instance form of one arity, "
+                    + "which no reference names: write it by writtenAsMember(Ref.member(…))");
+        }
         // A generic method's own type variables are inferred from the target, which a bare reference to a generic
-        // step (writtenAs(Ref.Of2<A, B, R>)) does not give: javac would take Object for each.
-        return member.generic() || overloaded(libraryType(member.id().owner()), member)
+        // step (writtenAs(Ref.Of2<A, B, R>)) does not give: javac would take Object for each. A varargs method
+        // matches the step at every arity (Ref.Of9 and Ref.Of10 alike).
+        return member.generic() || member.varargs() || overloaded(libraryType(member.id().owner()), member)
                 ? cast(source, member, reference) : reference;
     }
 
@@ -839,6 +845,27 @@ public final class GlueEdits {
     private static LibraryMember member(LibraryType type, Gap gap) {
         return type.members().stream().filter(m -> m.id().equals(gap.member())).findFirst()
                 .orElseThrow(() -> new IllegalStateException("the library has no member " + gap.member()));
+    }
+
+    /**
+     * Whether another method of {@code member}'s name takes one value fewer or more, the longer one's first being
+     * the owner: {@code region(CaptureSource, Rect)} beside {@code region(Rect)}, which {@code Owner::name}
+     * matches both ways.
+     */
+    private static boolean receiverClash(LibraryType type, LibraryMember member) {
+        List<ClassDesc> own = MethodTypeDesc.ofDescriptor(member.id().descriptor()).parameterList();
+        for (LibraryMember other : type.members()) {
+            if (other == member || !other.id().name().equals(member.id().name())) {
+                continue;
+            }
+            List<ClassDesc> theirs = MethodTypeDesc.ofDescriptor(other.id().descriptor()).parameterList();
+            List<ClassDesc> longer = own.size() > theirs.size() ? own : theirs;
+            if (Math.abs(own.size() - theirs.size()) == 1 && longer.getFirst().isClassOrInterface()
+                    && binary(longer.getFirst()).equals(type.name())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean overloaded(LibraryType type, LibraryMember member) {
@@ -1216,8 +1243,15 @@ public final class GlueEdits {
         return typed;
     }
 
-    /** Refuses a member no {@code Ref} interface has room for: over ten values, or over four for a {@code void}. */
+    /**
+     * Refuses a member no {@code Ref} interface can name: one declaring a checked exception ({@code Ref}'s
+     * {@code call} declares none), or over ten values, or over four for a {@code void}.
+     */
     private static void typable(LibraryMember member) {
+        if (!member.throwing().isEmpty()) {
+            throw new IllegalStateException(shown(member.id()) + " throws " + member.throwing()
+                    + ", which no Ref can name: dismiss the gap, or let the library wrap the exception");
+        }
         MethodTypeDesc descriptor = MethodTypeDesc.ofDescriptor(member.id().descriptor());
         int count = descriptor.parameterCount()
                 + (member.role() != Role.FACTORY && member.role() != Role.STATIC ? 1 : 0);

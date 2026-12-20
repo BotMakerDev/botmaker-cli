@@ -15,7 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   (`<G> Do pressFirstSaying(Params.Of<G, List<String>>, Input)`) is written cast to its `Ref`, typed from its generic
   signature (`LibraryApi.LibraryMember.signature`, read off the class file) with each type variable as its bound's
   erasure: `(Ref.Of2<Params.Of<Object, List<String>>, Input, Do>) Do::pressFirstSaying`. A bare reference left javac
-  inferring `Object` for the step's `A, B, R`, so one such fix put every file of *Fix the easy ones* back.
+  inferring `Object` for the step's `A, B, R`, so one such fix put every file of *Fix the easy ones* back. A varargs
+  member (`Condition.xor(Condition...)`) is cast too, a bare reference matching `writtenAs` at every arity; a member
+  declaring a checked exception is no easy fix, its fix refused with why (`Ref`'s `call` declares none). A factory
+  named by `Ref.member(Owner.class, "name", …)` counts as written (the SDK's `CaptureSource.region`), and one with a
+  static and an instance form of one arity is no easy fix, a bare reference to it being ambiguous.
 
 - **A tile names its category, an edit its type** (2026-12-19, plan `2026-12-19-plugin-window-guidance.md` phase 4):
   `PluginView.Shelf` gains `category`, the id `TypeView.category()` names (empty for values and windows), and

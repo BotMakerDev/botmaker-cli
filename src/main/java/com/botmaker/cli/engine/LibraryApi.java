@@ -48,15 +48,18 @@ public record LibraryApi(List<LibraryType> types) {
      *
      * @param signature its generic signature as the class file holds it
      *                  ({@code <G:Ljava/lang/Object;>(Lcom/x/Params$Of<TG;…>;)Lcom/x/Do;}), empty when it has none
+     * @param varargs   whether its last parameter is varargs, which a bare reference matches at every arity
+     * @param throwing  a checked exception it declares, empty when none: no {@code Ref} can name such a method
      */
-    public record LibraryMember(Member id, Role role, String signature) {
+    public record LibraryMember(Member id, Role role, String signature, boolean varargs, String throwing) {
 
         public LibraryMember {
             signature = signature == null ? "" : signature;
+            throwing = throwing == null ? "" : throwing;
         }
 
         public LibraryMember(Member id, Role role) {
-            this(id, role, "");
+            this(id, role, "", false, "");
         }
 
         /** Whether the method declares type variables of its own, which javac infers from a target only. */
@@ -105,9 +108,33 @@ public record LibraryApi(List<LibraryType> types) {
             String descriptor = method.getTypeDescriptorString();
             members.add(new LibraryMember(new Member(type.getName(), method.getName(), descriptor),
                     role(scan, type, method, MethodTypeDesc.ofDescriptor(descriptor)),
-                    signatures.get(method.getName() + descriptor)));
+                    signatures.get(method.getName() + descriptor), method.isVarArgs(), checked(scan, method)));
         }
         return List.copyOf(members);
+    }
+
+    /** The first checked exception {@code method} declares, empty when it declares none. */
+    private static String checked(ScanResult scan, MethodInfo method) {
+        for (String thrown : method.getThrownExceptionNames()) {
+            ClassInfo info = scan.getClassInfo(thrown);
+            boolean unchecked;
+            if (info != null) {
+                unchecked = info.extendsSuperclass(RuntimeException.class.getName())
+                        || info.extendsSuperclass(Error.class.getName());
+            } else {
+                try {
+                    // Outside the library (the JDK's own): its class is the platform's, loaded without running it.
+                    Class<?> type = Class.forName(thrown, false, ClassLoader.getPlatformClassLoader());
+                    unchecked = RuntimeException.class.isAssignableFrom(type) || Error.class.isAssignableFrom(type);
+                } catch (ClassNotFoundException unknown) {
+                    unchecked = false;
+                }
+            }
+            if (!unchecked) {
+                return thrown;
+            }
+        }
+        return "";
     }
 
     /**
