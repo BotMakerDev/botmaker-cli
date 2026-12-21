@@ -5,7 +5,7 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.17.0] — 2026-12-21
 
 ### Fixed
 
@@ -74,6 +74,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **`plugin validate` judges the palette a plugin's steps declare** (2026-12-19, plan `2026-12-19-plugin-engine.md`
   phase 4): with the contract's palette annotations gone there is no discovered palette; a plugin with no `palette`
   step offers nothing, and its `fills` steps are what `TYPES` checks.
+- Built against botmaker-studio-api 0.24.0 (was 0.23.0).
+- Built against botmaker-plugin-host 0.17.0 (was 0.16.0).
+- Built against botmaker-plugin-archetype 0.15.0 (was 0.14.0).
+- Built against botmaker-java 0.7.0 (was 0.6.0).
 
 ### Added
 
