@@ -210,7 +210,7 @@ final class CoreCommand implements Callable<Integer> {
      * the link and its QR are printed only to a terminal.
      */
     @Command(name = "pilot", header = "The Remote Pilot: status, start, stop, reset the token.",
-            description = "Streams the open bot's game to the BotPilot phone app. 'start' prints the pairing QR code to a "
+            description = "Streams the open bot's game to the BotMaker phone app. 'start' prints the pairing QR code to a "
                     + "terminal; the QR and link are never printed to a pipe, because anyone holding them controls the "
                     + "game.%n%nExit 0: done; 1: the core refused (no project open, no way to reach a phone); 2: no "
                     + "core runs.",
@@ -257,7 +257,7 @@ final class CoreCommand implements Callable<Integer> {
             System.out.println();
             CorePilot.qr(state).forEach(System.out::println);
             System.out.println();
-            System.out.println("Scan it with BotPilot, or open: " + CorePilot.link(state));
+            System.out.println("Scan it with the BotMaker app, or open: " + CorePilot.link(state));
             System.out.println("'botmaker core pilot reset' revokes it.");
         }
     }

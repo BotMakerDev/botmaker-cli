@@ -7,6 +7,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+
+- `botmaker core pilot` names the phone app BotMaker (it was BotPilot).
+
 ### Fixed
 
 - `Central` asks a checksum again when the repository answers 429 or 503, up to three times, after the
