@@ -7,6 +7,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- The bundled plugin template is fetched as `com.github.BotMakerDev.botmaker-plugin-archetype:botmaker-plugin-archetype`
+  (classifier `template`), where JitPack serves the two-module archetype's zip; the old coordinate found none for
+  v0.15.0.
+
 ### Changed
 
 - **Fix the easy ones shapes no factory a host could not write** (2026-12-21, the SDK's CI refused six shapes it

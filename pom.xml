@@ -238,7 +238,8 @@
                         <configuration>
                             <artifactItems>
                                 <artifactItem>
-                                    <groupId>com.github.BotMakerDev</groupId>
+                                    <!-- the repository's pom, which JitPack serves under its repository's groupId -->
+                                    <groupId>com.github.BotMakerDev.botmaker-plugin-archetype</groupId>
                                     <artifactId>botmaker-plugin-archetype</artifactId>
                                     <version>${botmaker.pluginarchetype.version}</version>
                                     <type>zip</type>
