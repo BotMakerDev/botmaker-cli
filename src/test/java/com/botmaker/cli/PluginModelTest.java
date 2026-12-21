@@ -516,6 +516,47 @@ class PluginModelTest {
         assertTrue(refused.getMessage().contains("shout"), refused.getMessage());
     }
 
+    /**
+     * A factory holding a library type the plugin declares nowhere ({@code Button.of(Finder)}, 2026-12-21) is
+     * refused before it is written, as {@code plugin validate}'s value-types check would refuse the shape; an enum
+     * and a list of the declared type pass.
+     */
+    @Test
+    void a_factory_holding_an_undeclared_part_is_not_shaped(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, sources -> {
+            try {
+                Path greeting = files(sources).stream()
+                        .filter(p -> p.getFileName().toString().equals("Greeting.java")).findFirst().orElseThrow();
+                String text = read(greeting);
+                String pkg = text.substring(text.indexOf("package ") + 8, text.indexOf(';'));
+                Files.writeString(greeting, text.substring(0, text.lastIndexOf('}'))
+                        + "    public static Greeting by(Finder finder) { return new Greeting(\"by\", 1); }\n"
+                        + "    public Finder finder() { return null; }\n"
+                        + "    public static Greeting toned(Tone tone, java.util.List<Greeting> parts) {\n"
+                        + "        return new Greeting(\"toned\", 1);\n    }\n"
+                        + "    public Tone tone() { return null; }\n"
+                        + "    public java.util.List<Greeting> parts() { return java.util.List.of(); }\n}\n");
+                Files.writeString(greeting.resolveSibling("Finder.java"), "package " + pkg + ";\n\n"
+                        + "public final class Finder {\n    private Finder() { }\n}\n");
+                Files.writeString(greeting.resolveSibling("Tone.java"), "package " + pkg + ";\n\n"
+                        + "public enum Tone { SOFT, LOUD }\n");
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        PluginModel model = example.model();
+        List<Gap> gaps = model.gaps();
+        Gap by = gaps.stream().filter(g -> g.member().name().equals("by")).findFirst().orElseThrow();
+        Gap toned = gaps.stream().filter(g -> g.member().name().equals("toned")).findFirst().orElseThrow();
+
+        List<Gap> easy = GlueEdits.easy(model, gaps);
+        assertTrue(!easy.contains(by), gaps::toString);
+        assertTrue(easy.contains(toned), gaps::toString);
+        IllegalStateException refused = assertThrows(IllegalStateException.class,
+                () -> GlueEdits.open(model).fix(by));
+        assertTrue(refused.getMessage().contains("Finder"), refused.getMessage());
+    }
+
     /** Whether a member is in the palette is the author's choice: Fix the easy ones never offers it. */
     @Test
     void the_easy_fixes_leave_the_palette_choices_out(@TempDir Path work) throws IOException {
@@ -560,7 +601,8 @@ class PluginModelTest {
         Map<GapKind, Long> counts = gaps.stream().collect(Collectors.groupingBy(Gap::kind, Collectors.counting()));
         System.out.println("SDK gaps " + counts);
         long builders = counts.getOrDefault(GapKind.UNSHAPED_BUILDER, 0L);
-        assertTrue(builders > 0 && builders <= 66, counts::toString);
+        // None left since the SDK's Fix the easy ones (2026-12-20): the bound is the spike's, zero within it.
+        assertTrue(builders <= 66, counts::toString);
         long undeclaredFactories = gaps.stream().filter(g -> g.kind() == GapKind.UNSHAPED_FACTORY
                 && g.why().contains("neither")).count();
         assertTrue(undeclaredFactories <= 22, counts::toString);

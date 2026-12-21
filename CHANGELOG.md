@@ -9,6 +9,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **Fix the easy ones shapes no factory a host could not write** (2026-12-21, the SDK's CI refused six shapes it
+  had written): a factory whose parameters hold a library type the plugin declares nowhere (`Button.of(Finder)`,
+  `MapLaws.of(MapForm)`), through containers and type arguments, is refused with the type it holds, as
+  `plugin validate`'s value-types check refuses the shape. An enum, a functional interface, a JDK type, the type
+  itself and one the same session shaped pass (`LibraryApi.LibraryMember.parts`). A type's other factories are still
+  shaped; the refused one stays a gap.
 - **Fix the easy ones offers nothing to the palette, and a generic member's glue compiles** (2026-12-20, found
   driving the SDK's plugin window): `GlueEdits.easy` leaves out every not-in-the-palette gap, a choice the author makes
   (offering a type was one answer, now the author's alone). A library method with type variables of its own

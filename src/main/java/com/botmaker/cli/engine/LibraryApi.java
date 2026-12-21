@@ -11,6 +11,7 @@ import io.github.classgraph.ClassRefTypeSignature;
 import io.github.classgraph.MethodInfo;
 import io.github.classgraph.MethodParameterInfo;
 import io.github.classgraph.ScanResult;
+import io.github.classgraph.TypeArgument;
 import io.github.classgraph.TypeSignature;
 
 import java.io.IOException;
@@ -58,18 +59,22 @@ public record LibraryApi(List<LibraryType> types) {
      * @param unread    why {@code writtenAs} cannot read its parts back by name, as {@code CallShape} reads them (a
      *                  public no-argument {@code part()}, or {@code isPart()} for a boolean, per parameter); empty
      *                  when it can
+     * @param parts     binary names of the library's own types its parameters hold, through containers and type
+     *                  arguments, that a host writes only when a plugin declares them: neither an enum nor a
+     *                  functional interface (a method reference, written whole); an array parameter by its type
      */
     public record LibraryMember(Member id, Role role, String signature, boolean varargs, String throwing,
-                                String unread) {
+                                String unread, List<String> parts) {
 
         public LibraryMember {
             signature = signature == null ? "" : signature;
             throwing = throwing == null ? "" : throwing;
             unread = unread == null ? "" : unread;
+            parts = parts == null ? List.of() : List.copyOf(parts);
         }
 
         public LibraryMember(Member id, Role role) {
-            this(id, role, "", false, "", "");
+            this(id, role, "", false, "", "", List.of());
         }
 
         /** Whether the method declares type variables of its own, which javac infers from a target only. */
@@ -119,10 +124,69 @@ public record LibraryApi(List<LibraryType> types) {
             members.add(new LibraryMember(new Member(type.getName(), method.getName(), descriptor),
                     role(scan, type, method, MethodTypeDesc.ofDescriptor(descriptor)),
                     signatures.get(method.getName() + descriptor), method.isVarArgs(), checked(scan, method),
-                    unread(scan, type, method)));
+                    unread(scan, type, method), parts(scan, method)));
         }
         return List.copyOf(members);
     }
+
+    /**
+     * The library's own types {@code method}'s parameters hold that need a declaration to be written, as cli's
+     * {@code PluginValidator.unwritableParts} walks them (2026-12-21: shapes holding a {@code Finder} passed the
+     * engine and failed {@code plugin validate}).
+     */
+    private static List<String> parts(ScanResult scan, MethodInfo method) {
+        Set<String> parts = new LinkedHashSet<>();
+        for (MethodParameterInfo parameter : method.getParameterInfo()) {
+            parts(scan, parameter.getTypeSignatureOrTypeDescriptor(), parts);
+        }
+        return List.copyOf(parts);
+    }
+
+    private static void parts(ScanResult scan, TypeSignature type, Set<String> into) {
+        switch (type) {
+            case ArrayTypeSignature array -> into.add(array.toString());
+            case ClassRefTypeSignature ref -> {
+                ClassInfo info = scan.getClassInfo(ref.getFullyQualifiedClassName());
+                boolean own = info != null && !info.isExternalClass();
+                if (own && (info.isEnum() || functional(info))) {
+                    // An enum is a constant; a method reference writes a functional interface whole.
+                    return;
+                }
+                if (own) {
+                    into.add(info.getName());
+                }
+                for (TypeArgument argument : ref.getTypeArguments()) {
+                    if (argument.getTypeSignature() != null) {
+                        parts(scan, argument.getTypeSignature(), into);
+                    }
+                }
+            }
+            // A primitive needs nothing; a type variable is left to plugin validate, which reads its bound.
+            default -> { }
+        }
+    }
+
+    /** Whether {@code type} is an interface of one abstract method, {@code Object}'s own restated aside. */
+    private static boolean functional(ClassInfo type) {
+        if (!type.isInterface()) {
+            return false;
+        }
+        Set<String> abstracts = new LinkedHashSet<>();
+        List<ClassInfo> declaring = new ArrayList<>(List.of(type));
+        declaring.addAll(type.getAllSuperinterfaces());
+        for (ClassInfo each : declaring) {
+            for (MethodInfo method : each.getMethodInfo()) {
+                String key = method.getName() + method.getTypeDescriptorString();
+                if (method.isAbstract() && !OBJECT_METHODS.contains(key)) {
+                    abstracts.add(key);
+                }
+            }
+        }
+        return abstracts.size() == 1;
+    }
+
+    private static final Set<String> OBJECT_METHODS = Set.of("equals(Ljava/lang/Object;)Z", "hashCode()I",
+            "toString()Ljava/lang/String;");
 
     /** Why {@code type}'s values cannot be read back through {@code factory}'s parameter names; empty when they can. */
     private static String unread(ScanResult scan, ClassInfo type, MethodInfo factory) {

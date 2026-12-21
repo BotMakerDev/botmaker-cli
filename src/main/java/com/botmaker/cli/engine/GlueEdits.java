@@ -153,6 +153,8 @@ public final class GlueEdits {
     private final Map<Expression, MethodInvocation> chainTops = new HashMap<>();
     private final Set<MethodInvocation> removed = new HashSet<>();
     private final Set<GlueEdit> applied = new HashSet<>();
+    /** Types this session wrote a shape of, declared once {@link #write} saves them. */
+    private final Set<String> shapedTypes = new HashSet<>();
     private Found refs;
     private Check check;
 
@@ -186,9 +188,13 @@ public final class GlueEdits {
             case UNREADABLE_TYPE -> {
                 List<LibraryMember> factories = type.members().stream()
                         .filter(m -> m.role() == Role.FACTORY && !model.hidden(type, m)).toList();
+                // A factory holding a part no declaration writes stays a gap of its own, refused when fixed; with
+                // none left, the first one is tried, so its reason is the answer.
+                List<LibraryMember> writable = factories.stream().filter(m -> unwritable(type, m).isEmpty()).toList();
+                List<LibraryMember> shaped = writable.isEmpty() ? factories : writable;
                 // Refused before the first is written, so a type is shaped whole or not at all.
-                factories.stream().filter(m -> overloaded(type, m)).forEach(GlueEdits::typable);
-                yield factories.stream().map(m -> shape(type, m)).toList();
+                shaped.stream().filter(m -> overloaded(type, m)).forEach(GlueEdits::typable);
+                yield shaped.stream().map(m -> shape(type, m)).toList();
             }
             case UNSHAPED_FACTORY -> List.of(model.glue().declared().contains(type.name())
                     ? shape(type, member(type, gap)) : ref(member(type, gap)));
@@ -383,6 +389,14 @@ public final class GlueEdits {
             throw new IllegalStateException(shown(factory.id()) + " cannot be read back by writtenAs: "
                     + factory.unread() + "; write the shape with an accessor per part");
         }
+        Optional<String> undeclared = unwritable(type, factory);
+        if (undeclared.isPresent()) {
+            // plugin validate's value-types check would refuse it: no host could write the shape's value.
+            throw new IllegalStateException(shown(factory.id()) + " holds " + undeclared.get()
+                    + ", which the plugin declares nowhere, so no host could write it: declare "
+                    + Point.simpleName(undeclared.get()) + " first, then fix again");
+        }
+        shapedTypes.add(type.name());
         Found holder = implementing(TypeHolder.class.getName(), type.name()).orElseThrow(() ->
                 new IllegalStateException(
                 "the plugin declares no TypeHolder (.types(…)): declare one, then fix again"));
@@ -404,6 +418,22 @@ public final class GlueEdits {
         insertField(source, holder.type(), field(ast, declared, field, written));
         component.accept(ast.newSimpleName(field));
         return "shape " + shown(factory.id()) + " as " + holder.type().getName() + "." + field;
+    }
+
+    /**
+     * The first of {@code factory}'s parts that neither the plugin declares nor this session shaped, nor is a
+     * supertype of one that is: the type itself counts, so a factory may hold its own type.
+     */
+    private Optional<String> unwritable(LibraryType type, LibraryMember factory) {
+        Set<String> declared = new HashSet<>(model.glue().declared());
+        declared.addAll(shapedTypes);
+        declared.add(type.name());
+        Set<String> writable = new HashSet<>();
+        for (String name : declared) {
+            writable.add(name);
+            model.type(name).ifPresent(t -> writable.addAll(t.supertypes()));
+        }
+        return factory.parts().stream().filter(p -> !writable.contains(p)).findFirst();
     }
 
     private String ref(LibraryMember member) {
