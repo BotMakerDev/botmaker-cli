@@ -5,6 +5,13 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [Unreleased]
+
+### Fixed
+
+- `Central` asks a checksum again when the repository answers 429 or 503, up to three times, after the
+  `Retry-After` it names (at most 30 s) or 2, 4, 8 s: a `.bmk` export no longer refuses on Central's first throttle.
+
 ## [0.17.0] — 2026-12-21
 
 ### Fixed

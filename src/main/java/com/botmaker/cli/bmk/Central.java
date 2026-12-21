@@ -51,7 +51,11 @@ public interface Central {
         return at(GOOGLE, "Google's Maven");
     }
 
-    private static Central at(String repository, String name) {
+    /**
+     * {@code repository} over HTTP, called {@code name} in a refusal, asked as {@link #maven()} asks Central: a 429 or
+     * 503 is asked again {@link #RETRIES} times, after the wait it names.
+     */
+    static Central at(String repository, String name) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NORMAL).build();
         Map<String, Optional<String[]>> asked = new ConcurrentHashMap<>();
@@ -101,6 +105,12 @@ public interface Central {
         try {
             got = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
+            // Central throttles bursts (429) and sheds load (503): asked again after the wait it names, it answers.
+            for (int retry = 1; retry <= RETRIES && busy(got.statusCode()); retry++) {
+                Thread.sleep(wait(got.headers().firstValue("Retry-After"), retry).toMillis());
+                got = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30)).GET()
+                        .build(), HttpResponse.BodyHandlers.ofString());
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new BotFile.Refused("stopped while asking " + name + " about " + url + ".");
@@ -119,5 +129,23 @@ public interface Central {
             throw new BotFile.Refused(url + " is not a checksum; is something between you and " + name + "?");
         }
         return Optional.of(hex);
+    }
+
+    /** How many times a busy answer is asked again before it refuses. */
+    int RETRIES = 3;
+
+    private static boolean busy(int status) {
+        return status == 429 || status == 503;
+    }
+
+    /**
+     * The wait before {@code retry} (from 1): the seconds a {@code Retry-After} names, at most 30, else 2, 4, 8 s.
+     * A date form or anything unreadable counts as none.
+     */
+    static Duration wait(Optional<String> retryAfter, int retry) {
+        Duration doubling = Duration.ofSeconds(1L << retry);
+        return retryAfter.filter(v -> v.strip().matches("\\d{1,9}"))
+                .map(v -> Duration.ofSeconds(Math.min(30, Long.parseLong(v.strip()))))
+                .orElse(doubling);
     }
 }
