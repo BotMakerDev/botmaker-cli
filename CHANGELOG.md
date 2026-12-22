@@ -5,11 +5,12 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
-## [Unreleased]
+## [0.17.1] — 2026-12-22
 
 ### Changed
 
 - `botmaker core pilot` names the phone app BotMaker (it was BotPilot).
+- Built against botmaker-plugin-archetype 0.15.1 (was 0.15.0).
 
 ### Fixed
 
