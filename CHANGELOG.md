@@ -5,6 +5,14 @@ All notable changes to `botmaker-cli`.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this module uses
 [semantic versioning](https://semver.org/). `release.sh` refuses to cut a version with no section here.
 
+## [0.17.2] — 2026-12-23
+
+### Changed
+
+- Built against botmaker-plugin-host 0.17.1 (was 0.17.0).
+- Built against botmaker-plugin-archetype 0.15.2 (was 0.15.1).
+- Built against botmaker-java 0.8.0 (was 0.7.0).
+
 ## [0.17.1] — 2026-12-22
 
 ### Changed
