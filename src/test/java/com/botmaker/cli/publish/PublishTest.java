@@ -13,6 +13,7 @@ import com.botmaker.cli.catalog.FakeFacts;
 import com.botmaker.cli.catalog.Platform;
 import com.botmaker.cli.catalog.PluginEntry;
 import com.botmaker.cli.catalog.Publishers;
+import com.botmaker.cli.catalog.Rank;
 import com.botmaker.cli.validate.CheckResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,7 +115,9 @@ class PublishTest {
         ApprovedRelease release = opened.entry().newest();
         assertEquals("v0.1.0", release.tag());
         assertEquals(FakeFacts.commitOf("v0.1.0"), release.commit());
-        assertEquals(new PluginEntry(REPO, List.of(release)), opened.entry());
+        assertEquals(new PluginEntry(REPO, List.of(release)).identified(facts.repo(REPO).orElseThrow()),
+                opened.entry(), "a new entry carries GitHub's ids");
+        assertTrue(opened.entry().repositoryId() > 0);
 
         assertEquals("folder after []", checked.getFirst(), "the folder is checked before anything changes");
         assertEquals("jar com.github.somedev:thing:v0.1.0", checked.get(1));
@@ -264,6 +267,29 @@ class PublishTest {
         assertEquals(List.of(), runner.changes);
     }
 
+    /** The catalog's two rules on whose name it is, met before anything is tagged. */
+    @Test
+    void aNameThatIsAnotherListingsIsRefusedBeforeAnythingIsTagged() throws Exception {
+        FakeRunner.repository(dir, ORIGIN);
+        facts.release(REPO, "v0.0.9", "somedev");
+        listed.put(PLUGIN, new PluginEntry(REPO, List.of(FakeFacts.pluginRelease("v0.0.9")), List.of(), 777, 2));
+        Publish.Outcome.Refused another = assertInstanceOf(Publish.Outcome.Refused.class, publish());
+        assertTrue(another.reason().contains("another repository"), another.reason());
+
+        listed.clear();
+        index = Optional.of(new Catalog(Catalog.SCHEMA_VERSION, "2026-12-25T00:00:00Z", List.of(new Catalog.Plugin(
+                "newdev/thing2", Rank.COMMUNITY, "com.github.newdev:thing2", "Thing", "", List.of(), 0, List.of(),
+                null, List.of())), List.of(new Catalog.Bot("newdev/thing2", Rank.COMMUNITY, "", List.of(), 0, null,
+                List.of(), null, null, List.of("SomeDev/Thing")))));
+        Publish.Outcome.Refused former = assertInstanceOf(Publish.Outcome.Refused.class, publish());
+        assertTrue(former.reason().contains("formerly"), former.reason());
+        assertEquals(List.of(), runner.changes);
+
+        publishers = Optional.of(new Publishers(List.of(new Publishers.Publisher(runner.accountId, "somedev")),
+                List.of()));
+        assertInstanceOf(Publish.Outcome.Opened.class, publish(), "an admin decides");
+    }
+
     @Test
     void a_plugin_with_no_origin_is_refused() throws Exception {
         FakeRunner.repository(dir, null);
@@ -281,7 +307,8 @@ class PublishTest {
         // the pom has no <name>: the file is named after the repository, not the artifactId
         String bmk = facts.assets.get("somedev/farmbot@v0.1.0/farmbot-0.1.0.bmk");
         assertEquals(new BotEntry("somedev/farmbot", List.of(ApprovedRelease.ofBot("v0.1.0",
-                FakeFacts.commitOf("v0.1.0"), bmk)), false), opened.entry());
+                FakeFacts.commitOf("v0.1.0"), bmk)), false)
+                .identified(facts.repo("somedev/farmbot").orElseThrow()), opened.entry());
         // the JitPack build is committed first, and the new repository is pushed with it
         List<String> commands = runner.commands();
         assertEquals("git add -- " + String.join(" ", JitpackFiles.PATHS), commands.getFirst());

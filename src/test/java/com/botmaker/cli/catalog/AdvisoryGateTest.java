@@ -39,7 +39,7 @@ class AdvisoryGateTest {
             Files.createDirectories(root.resolve("bots"));
             Files.writeString(root.resolve("bots/somedev__firestone.json"), json(new BotEntry("somedev/firestone",
                     List.of(botRelease("v1.0.0"), botRelease("v1.1.0"), botRelease("v1.2.0")), false,
-                    List.of("olddev/firestone"))));
+                    List.of("olddev/firestone"), 0, 0)));
             Files.createDirectories(root.resolve(Advisory.DIRECTORY));
         }
     }

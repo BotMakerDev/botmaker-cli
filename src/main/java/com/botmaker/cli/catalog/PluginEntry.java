@@ -16,32 +16,43 @@ import java.util.List;
  * as {@code com.github.<owner>:<repo>}, so the repository is the whole of its identity: the {@code id} the entry
  * held until 2026-10-27 is gone with {@code StudioPlugin.id()}.
  *
- * @param releases each with its commit and its jar's and pom's sha256
- * @param formerly {@link Entry#formerly()}; omitted from the file when empty
+ * @param releases     each with its commit and its jar's and pom's sha256
+ * @param formerly     {@link Entry#formerly()}; omitted from the file when empty
+ * @param repositoryId {@link Entry#repositoryId()}; omitted from the file when unknown
+ * @param ownerId      {@link Entry#ownerId()}; omitted from the file when unknown
  */
-@JsonPropertyOrder({"repo", "releases", "formerly"})
+@JsonPropertyOrder({"repo", "repositoryId", "ownerId", "releases", "formerly"})
 public record PluginEntry(String repo, List<ApprovedRelease> releases,
-                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> formerly) implements Entry {
+                          @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> formerly,
+                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) long repositoryId,
+                          @JsonInclude(JsonInclude.Include.NON_DEFAULT) long ownerId) implements Entry {
 
     public PluginEntry {
         Entry.required(repo, "repo");
         releases = Entry.releases(releases, true);
         formerly = Entry.formerly(formerly, repo);
+        Entry.ids(repositoryId, ownerId);
     }
 
-    /** A plugin never moved. */
+    /** A plugin never moved, its repository's ids not known. */
     public PluginEntry(String repo, List<ApprovedRelease> releases) {
-        this(repo, releases, List.of());
+        this(repo, releases, List.of(), 0, 0);
     }
 
     @Override
     public PluginEntry withReleases(List<ApprovedRelease> releases) {
-        return new PluginEntry(repo, releases, formerly);
+        return new PluginEntry(repo, releases, formerly, repositoryId, ownerId);
     }
 
     @Override
-    public PluginEntry moved(String slug) {
-        return new PluginEntry(slug, releases, formerlyAnd(repo, slug));
+    public PluginEntry identified(EntryFacts.Repo repo) {
+        return repo.id() == 0 ? this : new PluginEntry(this.repo, releases, formerly, repo.id(), repo.ownerId());
+    }
+
+    @Override
+    public PluginEntry moved(String slug, long ownerId) {
+        return new PluginEntry(slug, releases, formerlyAnd(repo, slug), repositoryId,
+                repositoryId == 0 ? 0 : ownerId);
     }
 
     public static PluginEntry read(Path file) throws IOException {

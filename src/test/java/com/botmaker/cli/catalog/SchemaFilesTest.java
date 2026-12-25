@@ -65,7 +65,8 @@ class SchemaFilesTest {
     @Test
     void fixturesMatchSchemas() {
         BotEntry movedBot = new BotEntry("newdev/firestone2", List.of(ApprovedRelease.ofBot("v1.0.0", COMMIT),
-                ApprovedRelease.ofBot("v1.2.0", COMMIT, SHA).yank(YANKED)), true, List.of("somedev/firestone"));
+                ApprovedRelease.ofBot("v1.2.0", COMMIT, SHA).yank(YANKED)), true, List.of("somedev/firestone"),
+                1_330_995_542, 42);
         PluginEntry pluginEntry = new PluginEntry("BotMakerDev/botmaker-sdk",
                 List.of(new ApprovedRelease("v1.7.0", COMMIT, SHA, SHA).yank(YANKED)));
         assertValid(bot, json(movedBot));
@@ -74,6 +75,7 @@ class SchemaFilesTest {
         assertValid(plugin, json(pluginEntry));
         assertValid(entry, json(movedBot));
         assertValid(entry, json(pluginEntry));
+        assertValid(plugin, json(new PluginEntry(pluginEntry.repo(), pluginEntry.releases(), List.of(), 7, 42)));
         assertValid(advisory, json(ADVISORY));
         assertValid(advisory, json(ADVISORY.withdraw("the release was misread; nothing leaves the machine")));
 
@@ -116,6 +118,10 @@ class SchemaFilesTest {
         assertInvalid(plugin, json(new BotEntry("somedev/firestone",
                 List.of(ApprovedRelease.ofBot("v1.0.0", COMMIT)), false)));
         assertInvalid(bot, "{\"repo\":\"somedev/firestone\",\"releases\":[]}");
+        String ids = json(new BotEntry("somedev/firestone", List.of(ApprovedRelease.ofBot("v1.0.0", COMMIT)), false,
+                List.of(), 7, 42));
+        assertInvalid(bot, ids.replace("\"repositoryId\" : 7,", ""));
+        assertInvalid(bot, ids.replace("\"ownerId\" : 42,", "\"ownerId\" : 0,"));
     }
 
     private static void check(Path folder, Schema schema, List<String> broken) throws IOException {

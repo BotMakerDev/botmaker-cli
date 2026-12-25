@@ -38,12 +38,15 @@ import java.util.stream.Stream;
  *       from it only by case (GitHub ignores case in a slug, a checkout on macOS or Windows too). Against the
  *       catalog's copy it is one {@link Change}: a new entry with one release, one release appended, releases
  *       removed, one release yanked or unyanked, or a bot's {@code detached} alone. An approved release is never
- *       otherwise edited or reordered, and an entry's {@code repo} and {@code formerly} change only by a move.</li>
+ *       otherwise edited or reordered, and an entry's {@code repo} and {@code formerly} change only by a move. A new
+ *       entry carries GitHub's ids for its repository and owner, which only a move's new owner changes, and takes no
+ *       name another entry had formerly unless an admin lists it (2026-12-25).</li>
  *   <li>The pull request's author controls the repository: they made the GitHub Release the change approves, which
  *       needs push access. A release made by {@value #ACTIONS_BOT} falls back to "the author is the repository's
  *       owner", which an organisation releasing from CI never is.</li>
  *   <li>An existing entry changes or goes only by whoever controls the <b>base</b> copy's repository (its newest
- *       release), so an entry never moves to somebody else's repository.</li>
+ *       release), so an entry never moves to somebody else's repository. The repository is the one with the entry's
+ *       {@code repositoryId}: when its name is another one now, no release is approved, by an admin neither.</li>
  *   <li>The approved release is published (not a draft, not a prerelease) and its tag points at the pinned
  *       {@code commit} ({@link ApprovedRelease}).</li>
  * </ol>
@@ -147,9 +150,12 @@ public final class EntryGate {
                 throw new Refused("a move only follows a new owner or name; " + held.repo() + " and " + head.repo()
                         + " differ only by case, which GitHub reads as one repository.");
             }
-            if (!held.moved(head.repo()).equals(head)) {
+            // The ids first: an entry holds both or neither, so one with the held id and no owner cannot be made.
+            if (held.repositoryId() != head.repositoryId()
+                    || !held.moved(head.repo(), head.ownerId()).equals(head)) {
                 throw new Refused("a move changes only \"repo\" to the new slug and appends " + held.repo()
-                        + " to \"formerly\"; the releases and the rest stay as approved.");
+                        + " to \"formerly\", with the new owner's \"ownerId\"; the releases and the rest stay as"
+                        + " approved.");
             }
             return new Move(held.repo());
         }
@@ -182,6 +188,10 @@ public final class EntryGate {
             if (!held.formerly().equals(head.formerly())) {
                 throw new Refused("\"formerly\" changes only with a move, when GitHub renamed or transferred the"
                         + " repository.");
+            }
+            if (held.repositoryId() != head.repositoryId() || held.ownerId() != head.ownerId()) {
+                throw new Refused("a listed entry keeps its \"repositoryId\" and \"ownerId\" as the catalog holds"
+                        + " them. Publish with the newest botmaker, which carries them over.");
             }
             List<ApprovedRelease> before = held.releases();
             boolean detach = held instanceof BotEntry bot && head instanceof BotEntry next && bot.detached() != next.detached();
@@ -413,16 +423,20 @@ public final class EntryGate {
             return List.of(Finding.error(path, "the catalog already lists " + twin.get() + ", which differs only by"
                     + " case; GitHub reads both as one repository or one file."));
         }
+        if (previous.isEmpty() && !admin) {
+            Optional<Finding> former = formerName(base, entry, path, facts);
+            if (former.isPresent()) return List.of(former.get());
+        }
         return checkEntry(entry, path, request.author(), admin, previous, facts);
     }
 
     /** The refusal of a file that does not read as an entry of {@code kind}, naming the schema. */
     private static Finding notTheSchema(String path, EntryPath.Kind kind) {
         return Finding.error(path, "not an entry of this schema: " + (kind == EntryPath.Kind.BOT
-                ? "{\"repo\", \"releases\": [{\"tag\", \"commit\"[, \"bmkSha256\"][, \"yanked\": {\"reason\","
+                ? "{\"repo\", \"repositoryId\", \"ownerId\", \"releases\": [{\"tag\", \"commit\"[, \"bmkSha256\"][, \"yanked\": {\"reason\","
                 + " \"at\"}]}, …]}, an optional \"detached\""
-                : "{\"repo\", \"releases\": [{\"tag\", \"commit\", \"jarSha256\", \"pomSha256\"[, \"yanked\":"
-                + " {\"reason\", \"at\"}]}, …]}")
+                : "{\"repo\", \"repositoryId\", \"ownerId\", \"releases\": [{\"tag\", \"commit\", \"jarSha256\","
+                + " \"pomSha256\"[, \"yanked\": {\"reason\", \"at\"}]}, …]}")
                 + " and an optional \"formerly\": [\"owner/name\", …], no tag twice, nothing else.");
     }
 
@@ -496,11 +510,43 @@ public final class EntryGate {
             return List.of(Finding.error(path, "GitHub does not resolve " + held.repo() + " and " + entry.repo()
                     + " to one repository, so this is no move: list the new repository as an entry of its own."));
         }
+        if (!held.isListed(was.get())) return List.of(Finding.error(path, anotherRepository(held)));
         if (!is.get().slug().equalsIgnoreCase(entry.repo())) {
             return List.of(Finding.error(path, "GitHub names this repository " + is.get().slug() + " now; move the"
                     + " entry there."));
         }
-        return List.of();
+        if (entry.repositoryId() != 0 && entry.ownerId() != is.get().ownerId()) {
+            return List.of(Finding.error(path, "\"ownerId\" is GitHub's number for who owns " + entry.repo()
+                    + " now, " + is.get().ownerId() + "."));
+        }
+        if (isAdmin(base, request.authorId())) return List.of();
+        return formerName(base, entry, path, facts).map(List::of).orElse(List.of());
+    }
+
+    /**
+     * The refusal of {@code entry} at a name another entry of {@code root} had before a move (2026-12-25): whoever
+     * installed that one knows it by this name too. None when both are one repository, listed as a bot and as a plugin
+     * or named back.
+     */
+    private static Optional<Finding> formerName(Path root, Entry entry, String path, EntryFacts facts) {
+        List<Entry> entries;
+        try {
+            entries = CatalogBuilder.entries(root);
+        } catch (IOException e) {
+            return Optional.of(Finding.error(path, "the catalog's entries could not be read, so whether another one"
+                    + " had this name cannot be told: " + e.getMessage()));
+        }
+        return formerHolder(entries, entry.repo(), facts).map(other -> Finding.error(path, other.repo()
+                + ", which the catalog lists, was formerly " + entry.repo() + ". Only an admin lists another repository"
+                + " under that name."));
+    }
+
+    /** The entry among {@code entries} that was {@code slug} before a move and is not the repository there now. */
+    static Optional<Entry> formerHolder(List<Entry> entries, String slug, EntryFacts facts) {
+        return entries.stream().filter(e -> e.formerly().stream().anyMatch(slug::equalsIgnoreCase))
+                .filter(e -> !facts.repo(e.repo()).filter(e::isListed)
+                        .flatMap(is -> facts.repo(slug).map(is::sameAs)).orElse(false))
+                .findFirst();
     }
 
     /**
@@ -541,7 +587,12 @@ public final class EntryGate {
             if (refusal != null) findings.add(Finding.error(path, "yank of " + yank.tag() + ": " + refusal));
         }
         previous.ifPresent(held -> {
-            if (!admin && !controls(author, held.repo(), held.newest().tag(), facts)) {
+            // An admin still pulls or removes a release, and nothing else, of a repository the entry never was.
+            if (isAnotherRepository(held, facts)) {
+                if (!admin || !(change instanceof Change.Yank || change instanceof Change.Remove)) {
+                    findings.add(Finding.error(path, anotherRepository(held)));
+                }
+            } else if (!admin && !controls(author, held, facts)) {
                 findings.add(Finding.error(path, "this entry belongs to whoever controls " + held.repo()
                         + ", and only they may change it: " + author + " did not make its release "
                         + held.newest().tag() + ". Publish under your own entry instead."));
@@ -556,6 +607,7 @@ public final class EntryGate {
             findings.add(Finding.error(path, entry.repo() + " is not a public repository on GitHub."));
             return findings;
         }
+        if (change instanceof Change.Create) ids(entry, path, repo.get()).ifPresent(findings::add);
         Optional<EntryFacts.Release> published = facts.release(entry.repo(), tag);
         if (published.isEmpty()) {
             findings.add(Finding.error(path, entry.repo() + " has no GitHub Release " + tag
@@ -626,10 +678,45 @@ public final class EntryGate {
     }
 
     /**
+     * What a new entry's ids are refused or warned for: they are {@code repo}'s, and one without them, which a botmaker
+     * from before 2026-12-25 writes, is only warned about until every entry has them.
+     */
+    private static Optional<Finding> ids(Entry entry, String path, EntryFacts.Repo repo) {
+        if (entry.repositoryId() == 0) {
+            return Optional.of(Finding.warning(path, "the entry carries no \"repositoryId\" and \"ownerId\"; the"
+                    + " newest botmaker writes them."));
+        }
+        if (entry.repositoryId() == repo.id() && entry.ownerId() == repo.ownerId()) return Optional.empty();
+        return Optional.of(Finding.error(path, "\"repositoryId\" and \"ownerId\" are GitHub's numbers for "
+                + entry.repo() + ", " + repo.id() + " and " + repo.ownerId() + "; this entry says "
+                + entry.repositoryId() + " and " + entry.ownerId() + "."));
+    }
+
+    /**
+     * Whether GitHub now holds, at {@code held}'s name, another repository than the one listed (2026-12-25). One gone
+     * or private is not: nobody holds the name then, and {@link #controls(String, Entry, EntryFacts)} says no.
+     */
+    public static boolean isAnotherRepository(Entry held, EntryFacts facts) {
+        return held.repositoryId() != 0 && facts.repo(held.repo()).filter(r -> !held.isListed(r)).isPresent();
+    }
+
+    /** What is said of an entry that {@link #isAnotherRepository}. */
+    public static String anotherRepository(Entry held) {
+        return "GitHub has another repository at " + held.repo() + " now than the one the catalog lists"
+                + " (repository id " + held.repositoryId() + "). Only an admin may change its entry, to yank or remove.";
+    }
+
+    /** Whether {@code author} controls {@code held}: rule 3 on its newest release, at the repository it lists. */
+    public static boolean controls(String author, Entry held, EntryFacts facts) {
+        if (held.repositoryId() != 0 && facts.repo(held.repo()).filter(held::isListed).isEmpty()) return false;
+        return controls(author, held.repo(), held.newest().tag(), facts);
+    }
+
+    /**
      * Rule 3: {@code author} made the release at {@code tag}, or the release was made by an Action (or is gone)
      * and {@code author} is the repository's current owner. GitHub logins ignore case.
      */
-    public static boolean controls(String author, String repo, String tag, EntryFacts facts) {
+    private static boolean controls(String author, String repo, String tag, EntryFacts facts) {
         // An Action opening the pull request proves nothing about who controls a repository.
         if (author == null || author.isBlank() || same(author, ACTIONS_BOT)) return false;
         Optional<EntryFacts.Release> release = facts.release(repo, tag);
@@ -644,7 +731,8 @@ public final class EntryGate {
      * The catalog leaves a gone repository out anyway; the admin removes its file by hand.
      */
     private static List<Finding> removal(String path, Entry held, String author, EntryFacts facts) {
-        if (controls(author, held.repo(), held.newest().tag(), facts)) return List.of();
+        if (isAnotherRepository(held, facts)) return List.of(Finding.error(path, anotherRepository(held)));
+        if (controls(author, held, facts)) return List.of();
         return List.of(Finding.error(path, "only whoever controls " + held.repo() + " may remove this entry."));
     }
 

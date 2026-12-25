@@ -58,14 +58,15 @@ public final class IndexCommand {
 
     /**
      * The entries whose repository GitHub names otherwise now, ignoring case (a case-only difference is the same
-     * slug to GitHub, and the file keeps its name), each with the entry it moves to. One gone or private is left.
+     * slug to GitHub, and the file keeps its name), each with the entry it moves to. One gone or private is left, and
+     * so is one whose name is another repository now.
      */
     public static List<Move> moves(List<Entry> entries, EntryFacts facts) {
         List<Move> moves = new ArrayList<>();
         for (Entry entry : entries) {
             Optional<EntryFacts.Repo> repo = facts.repo(entry.repo());
-            if (repo.isEmpty() || repo.get().slug().equalsIgnoreCase(entry.repo())) continue;
-            moves.add(new Move(entry, entry.moved(repo.get().slug())));
+            if (repo.filter(entry::isListed).isEmpty() || repo.get().slug().equalsIgnoreCase(entry.repo())) continue;
+            moves.add(new Move(entry, entry.moved(repo.get().slug(), repo.get().ownerId())));
         }
         return moves;
     }
@@ -75,11 +76,24 @@ public final class IndexCommand {
         return write(root, facts, now, line -> {});
     }
 
-    /** {@link #write(Path, EntryFacts, String)}, saying each move made or left to {@code say}. */
+    /**
+     * {@link #write(Path, EntryFacts, String)}, saying to {@code say} each move made or left, each entry left out
+     * because its name is another repository now, and which entries carry no ids to tell that by (2026-12-25).
+     */
     static <F extends EntryFacts & PomFacts.Source> boolean write(Path root, F facts, String now, Consumer<String> say)
             throws IOException {
         List<Entry> entries = CatalogBuilder.entries(root);
         if (move(root, moves(entries, facts), facts, say)) entries = CatalogBuilder.entries(root);
+        for (Entry entry : entries) {
+            if (EntryGate.isAnotherRepository(entry, facts)) {
+                say.accept("left out: " + entry.repo() + ". " + EntryGate.anotherRepository(entry));
+            }
+        }
+        List<String> unidentified = entries.stream().filter(e -> e.repositoryId() == 0).map(EntryPath::of).toList();
+        if (!unidentified.isEmpty()) {
+            say.accept("no \"repositoryId\" and \"ownerId\" in " + String.join(", ", unidentified));
+        }
+        entries = entries.stream().filter(entry -> !EntryGate.isAnotherRepository(entry, facts)).toList();
         Map<String, String> pluginRepos = new HashMap<>();
         for (Entry entry : entries) {
             if (entry instanceof PluginEntry plugin) {
@@ -120,6 +134,12 @@ public final class IndexCommand {
             }
             if (taken(root, to)) {
                 say.accept("not moved: " + move.from().repo() + " to " + to + ", which is already an entry.");
+                continue;
+            }
+            Optional<Entry> former = EntryGate.formerHolder(CatalogBuilder.entries(root), move.to().repo(), facts);
+            if (former.isPresent()) {
+                say.accept("not moved: " + move.from().repo() + " to " + to + ", a name " + former.get().repo()
+                        + " had formerly; an admin decides.");
                 continue;
             }
             Files.writeString(root.resolve(to), CatalogJson.strict().writeValueAsString(move.to()) + "\n");

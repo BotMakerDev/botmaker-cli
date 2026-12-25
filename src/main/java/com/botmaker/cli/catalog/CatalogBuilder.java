@@ -36,7 +36,8 @@ import java.util.stream.Stream;
  *   <li>An entry file whose name is not what its content claims, or a second entry for (ignoring case, as GitHub
  *       does) a repository, is skipped and said: the check refuses both, and this is the
  *       backstop for anything that reached {@code main} without it.</li>
- *   <li>A repository that is gone or private is left out; its entry file stays until its owner removes it.</li>
+ *   <li>A repository that is gone or private is left out; its entry file stays until its owner removes it. So is an
+ *       entry whose name is another repository now, by {@link Entry#repositoryId()} (2026-12-25).</li>
  *   <li>A release whose pom could not be read this time keeps its previous facts while its repository, tag and
  *       commit are unchanged, so one failed request never unlists the SDK.</li>
  *   <li>A bot's release is listed only while every catalog plugin it declares is listed and it declares at least
@@ -64,7 +65,7 @@ public final class CatalogBuilder {
                 p -> p.repo().toLowerCase(Locale.ROOT));
         Set<String> pluginRepos = pluginEntries.stream().map(Entry::repo).collect(Collectors.toSet());
         for (PluginEntry entry : pluginEntries) {
-            Optional<EntryFacts.Repo> repo = facts.repo(entry.repo());
+            Optional<EntryFacts.Repo> repo = facts.repo(entry.repo()).filter(entry::isListed);
             if (repo.isEmpty()) continue;
             Catalog.Plugin before = previousRow(previousPlugins, entry, pluginRepos);
             List<Catalog.Plugin.Release> releases = new ArrayList<>();
@@ -111,7 +112,7 @@ public final class CatalogBuilder {
         List<BotEntry> botEntries = read(root, EntryPath.BOTS, BotEntry::read, b -> b.repo().toLowerCase(Locale.ROOT));
         Set<String> botRepos = botEntries.stream().map(Entry::repo).collect(Collectors.toSet());
         for (BotEntry entry : botEntries) {
-            Optional<EntryFacts.Repo> repo = facts.repo(entry.repo());
+            Optional<EntryFacts.Repo> repo = facts.repo(entry.repo()).filter(entry::isListed);
             if (repo.isEmpty()) continue;
             Catalog.Bot before = previousRow(previousBots, entry, botRepos);
             List<Catalog.Bot.Release> releases = new ArrayList<>();

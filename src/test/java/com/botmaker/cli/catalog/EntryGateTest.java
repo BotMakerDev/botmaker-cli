@@ -53,9 +53,109 @@ class EntryGateTest {
 
     @Test
     void a_new_bot_by_the_releases_author_passes() throws IOException {
-        write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
+        write(head, BOT, json(newBot("somedev/firestone", "v1.2.0")));
         assertEquals(List.of(), check("somedev", BOT));
         assertEquals(List.of(), check("SomeDev", BOT), "GitHub logins ignore case");
+    }
+
+    @Test
+    void aNewEntryHoldsItsRepositorysIds() throws IOException {
+        BotEntry bot = newBot("somedev/firestone", "v1.2.0");
+        write(head, BOT, json(new BotEntry(bot.repo(), bot.releases(), false, List.of(), 777, bot.ownerId())));
+        assertRefused(check("somedev", BOT), "\"repositoryId\" and \"ownerId\"");
+        write(head, BOT, json(new BotEntry(bot.repo(), bot.releases(), false, List.of(), bot.repositoryId(), 777)));
+        assertRefused(check("somedev", BOT), "\"repositoryId\" and \"ownerId\"");
+
+        write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
+        List<Finding> without = check("somedev", BOT);
+        assertEquals(List.of(Finding.Severity.WARNING), without.stream().map(Finding::severity).toList(),
+                "only warned about: " + without);
+        write(head, BOT, json(bot).replaceFirst("\"ownerId\" : 2,", ""));
+        assertRefused(check("somedev", BOT), "not an entry of this schema");
+    }
+
+    @Test
+    void theIdsNeverChangeAfterwards() throws IOException {
+        facts.release("somedev/firestone", "v1.3.0", "somedev");
+        BotEntry bot = newBot("somedev/firestone", "v1.2.0");
+        write(base, BOT, json(bot));
+        write(head, BOT, botJson("somedev/firestone", "v1.2.0", "v1.3.0"));
+        assertRefused(check("somedev", BOT), "keeps its \"repositoryId\"");
+        write(head, BOT, json(bot.appended(botRelease("v1.3.0"))));
+        assertEquals(List.of(), check("somedev", BOT));
+    }
+
+    @Test
+    void anEntryChangesOnlyWhileItsNameIsTheRepositoryItLists() throws IOException {
+        admins();
+        BotEntry bot = newBot("somedev/firestone", "v1.2.0");
+        write(base, BOT, json(bot));
+        facts.repoWithId("somedev/firestone", "somedev/firestone", 777)
+                .release("somedev/firestone", "v1.3.0", "somedev");
+
+        write(head, BOT, json(bot.appended(botRelease("v1.3.0"))));
+        assertRefused(check("somedev", BOT), "another repository");
+        assertRefused(check("BotMakerDev", ADMIN_ID, BOT), "another repository");
+        write(head, BOT, json(bot.withReleases(List.of(botRelease("v1.2.0").yank(
+                new ApprovedRelease.Yanked("Broken.", Instant.now().toString()))))));
+        assertRefused(check("somedev", BOT), "another repository");
+        assertEquals(List.of(), check("BotMakerDev", ADMIN_ID, BOT), "an admin still pulls a release");
+        write(head, BOT, json(bot.withDetached(true)));
+        assertRefused(check("BotMakerDev", ADMIN_ID, BOT), "another repository");
+        BotEntry yanked = bot.withReleases(List.of(botRelease("v1.2.0").yank(
+                new ApprovedRelease.Yanked("Broken.", Instant.now().toString()))));
+        write(base, BOT, json(yanked));
+        write(head, BOT, json(bot));
+        assertRefused(check("BotMakerDev", ADMIN_ID, BOT), "another repository");
+        write(base, BOT, json(bot));
+        Files.delete(head.resolve(BOT));
+        assertRefused(check("somedev", BOT), "another repository");
+        assertEquals(List.of(), check("BotMakerDev", ADMIN_ID, BOT), "an admin still removes the entry");
+    }
+
+    @Test
+    void aNewEntryTakesNoNameAnotherEntryHadFormerly() throws IOException {
+        admins();
+        write(base, MOVED, json(new BotEntry("somedev/firestone", List.of(botRelease("v1.2.0")), false)
+                .moved("newdev/firestone2", 0)));
+        String upper = "bots/SomeDev__Firestone.json";
+        facts.repo("SomeDev/Firestone", 5, "", null).release("SomeDev/Firestone", "v1", "SomeDev");
+        write(head, upper, json(newBot("SomeDev/Firestone", "v1")));
+        assertRefused(check("SomeDev", upper), "formerly SomeDev/Firestone");
+        assertEquals(List.of(), check("BotMakerDev", ADMIN_ID, upper), "an admin decides");
+    }
+
+    @Test
+    void aMoveTakesNoNameAnotherEntryHadFormerly() throws IOException {
+        write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
+        BotEntry held = renamedOnGitHub();
+        write(base, "bots/third__other.json", json(new BotEntry("newdev/firestone2",
+                List.of(botRelease("v1")), false).moved("third/other", 0)));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2)));
+        assertRefused(check("newdev", BOT, MOVED), "formerly newdev/firestone2");
+    }
+
+    @Test
+    void aMoveKeepsTheRepositorysIdAndTakesTheNewOwners() throws IOException {
+        write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
+        renamedOnGitHub();
+        facts.repo("somedev/firestone", 8, "newdev/firestone2", "", null)
+                .repo("newdev/firestone2", 8, "newdev/firestone2", "", null);
+        long id = facts.repo("newdev/firestone2").orElseThrow().id();
+        BotEntry held = new BotEntry("somedev/firestone", List.of(botRelease("v1.2.0")), false, List.of(), id, 2);
+        write(base, BOT, json(held));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 8)));
+        assertEquals(List.of(), check("newdev", BOT, MOVED));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2)));
+        assertRefused(check("newdev", BOT, MOVED), "\"ownerId\"");
+        write(head, MOVED, json(new BotEntry("somedev/firestone", held.releases(), false)
+                .moved("newdev/firestone2", 8)));
+        assertRefused(check("newdev", BOT, MOVED), "a move changes only");
+
+        BotEntry another = new BotEntry("somedev/firestone", held.releases(), false, List.of(), 777, 2);
+        write(base, BOT, json(another));
+        write(head, MOVED, json(another.moved("newdev/firestone2", 8)));
+        assertRefused(check("newdev", BOT, MOVED), "another repository");
     }
 
     @Test
@@ -92,7 +192,7 @@ class EntryGateTest {
     @Test
     void an_actions_release_passes_for_the_owner_of_a_user_repository() throws IOException {
         facts.release("somedev/firestone", "v1.2.0", EntryGate.ACTIONS_BOT);
-        write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
+        write(head, BOT, json(newBot("somedev/firestone", "v1.2.0")));
         assertEquals(List.of(), check("somedev", BOT));
     }
 
@@ -255,7 +355,7 @@ class EntryGateTest {
     void moveSameRepoId() throws Exception {
         write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
         BotEntry held = renamedOnGitHub();
-        write(head, MOVED, json(held.moved("newdev/firestone2")));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2)));
         assertEquals(List.of(), check(EntryGate.ACTIONS_BOT, BOT, MOVED), "nobody's control is asked");
         assertEquals(List.of("somedev/firestone"), BotEntry.read(head.resolve(MOVED)).formerly());
         assertEquals(new EntryGate.Change.Move("somedev/firestone"),
@@ -267,7 +367,7 @@ class EntryGateTest {
         write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
         BotEntry held = renamedOnGitHub();
         facts.repoWithId("newdev/firestone2", "newdev/firestone2", 777);
-        write(head, MOVED, json(held.moved("newdev/firestone2")));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2)));
         assertRefused(check("newdev", BOT, MOVED), "not resolve");
     }
 
@@ -277,7 +377,7 @@ class EntryGateTest {
         BotEntry held = renamedOnGitHub();
         facts.repo("newdev/firestone2", 2, "third/firestone3", "", null)
                 .repo("somedev/firestone", 2, "third/firestone3", "", null);
-        write(head, MOVED, json(held.moved("newdev/firestone2")));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2)));
         assertRefused(check("newdev", BOT, MOVED), "names this repository third/firestone3 now");
     }
 
@@ -286,7 +386,7 @@ class EntryGateTest {
         write(head, BOT, botJson("somedev/firestone", "v1.2.0"));
         BotEntry held = renamedOnGitHub();
         facts.release("newdev/firestone2", "v1.3.0", "newdev");
-        write(head, MOVED, json(held.moved("newdev/firestone2").appended(botRelease("v1.3.0"))));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2).appended(botRelease("v1.3.0"))));
         assertRefused(check("newdev", BOT, MOVED), "changes only \"repo\"");
     }
 
@@ -311,14 +411,14 @@ class EntryGateTest {
     void formerlyChangesOnlyByAMove() throws IOException {
         write(base, BOT, botJson("somedev/firestone", "v1.2.0"));
         write(head, BOT, json(new BotEntry("somedev/firestone", List.of(botRelease("v1.2.0")), false,
-                List.of("other/name"))));
+                List.of("other/name"), 0, 0)));
         assertRefused(check("somedev", BOT), "\"formerly\" changes only with a move");
     }
 
     @Test
     void aNewEntryNamesNoFormerly() {
         BotEntry head = new BotEntry("somedev/firestone", List.of(botRelease("v1.2.0")), false,
-                List.of("victim/popular"));
+                List.of("victim/popular"), 0, 0);
         try {
             EntryGate.Change.between(Optional.empty(), head);
             throw new AssertionError("a new entry naming formerly passed");
@@ -472,6 +572,11 @@ class EntryGateTest {
         write(base, SDK, pluginJson(SDK_REPO, "v2.1.0", "v2.2.0"));
         assertEquals(0, EntryGate.run(new String[]{head.toString(), "--author", "LiQiyeDev", "--base",
                 base.toString(), "--part", "kind", "--", SDK}, facts), "nothing downloads for a removal");
+    }
+
+    /** A bot's first entry as {@code bot publish} writes it, carrying the ids GitHub gives. */
+    private BotEntry newBot(String repo, String tag) {
+        return new BotEntry(repo, List.of(botRelease(tag)), false).identified(facts.repo(repo).orElseThrow());
     }
 
     private List<Finding> check(String author, String... changed) {

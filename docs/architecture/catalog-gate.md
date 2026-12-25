@@ -37,6 +37,25 @@ listed repository and commits it with `catalog.json` (a pull request opened with
 check); a move opened by hand passes the same rule, and `ListingPolicy` merges it. There is no reading of schema 3's
 single `tag`.
 
+## An entry is its repository, by GitHub's id (2026-12-25)
+
+An entry holds `repositoryId` and `ownerId`, the numbers GitHub gives the repository and the account that owned it when
+it was listed or last moved. A name can be given up and taken by somebody else; the number stays with the repository
+through a rename and a transfer. `Publish` writes both on a create, and the check compares them with GitHub's. After
+that only a move changes `ownerId`, and nothing changes `repositoryId`.
+
+- When GitHub has another repository at an entry's name, `EntryGate` refuses its releases, yanks and removals, and
+  `IndexCommand` leaves the entry out and says so. An admin may still yank or remove. No release is approved.
+- A new entry, or a move, takes no name in another entry's `formerly`, ignoring case, unless an admin opens it. Two
+  entries of one repository (a bot and a plugin, or a rename back) do not stand in each other's way.
+- An entry with neither number is one listed before this. It is checked by name as before; a create is warned about,
+  and each index run names those left. The user fills them in by hand, straight on the catalog's `main`: the check
+  refuses a pull request that changes them.
+- The entry readers are strict, so a cli from before this refuses an entry that has the fields. The catalog's workflows
+  run the cli's newest release: a release with this comes first, the entries' numbers after.
+
+`catalog.json` does not carry the numbers.
+
 ## validate.yml — `EntryGate`
 
 Runs on `pull_request` with a read-only token and no secret. Rules 1–5 are shared:

@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 /**
  * A plugin or a bot published from its folder and listed in the catalog: the one implementation the cli's
@@ -129,6 +130,7 @@ public final class Publish {
         NextVersion version = NextVersion.decide(request.bump(), request.tag(), listed, repo, facts, host);
         String tag = version.tag();
         if (lists(listed, tag)) return new Outcome.AlreadyListed(repo, tag);
+        if (listed.isEmpty() && !CatalogPr.admin(account, catalog)) formerName(repo, target.create());
         boolean fresh = version.listing() == NextVersion.Listing.NEW;
         listener.step(fresh ? "Publishing " + repo + " " + tag + "." : repo + " " + tag + " is released already;"
                 + " listing it.");
@@ -181,9 +183,11 @@ public final class Publish {
         }
         ApprovedRelease release = pinned.orElseThrow(() -> new Refusal("released " + tag + ", but GitHub or JitPack"
                 + " does not show it yet, so it cannot be pinned. Re-run in a minute: the run lists " + tag + "."));
-        Entry entry = listed.map(e -> e.appended(release)).orElseGet(() -> target.kind() == EntryPath.Kind.PLUGIN
-                ? new PluginEntry(repo, List.of(release))
-                : new BotEntry(repo, List.of(release), false));
+        Entry entry = listed.map(e -> e.appended(release)).orElseGet(() -> {
+            Entry created = target.kind() == EntryPath.Kind.PLUGIN ? new PluginEntry(repo, List.of(release))
+                    : new BotEntry(repo, List.of(release), false);
+            return facts.repo(repo).map(created::identified).orElse(created);
+        });
 
         List<Finding> findings = EntryGate.checkEntry(entry, EntryPath.of(entry), login,
                 listed.isPresent() && CatalogPr.admin(account, catalog), listed, facts);
@@ -263,6 +267,28 @@ public final class Publish {
     }
 
     /**
+     * The catalog's rule on a new entry's name before anything is tagged (2026-12-25): it is none another listing had
+     * formerly, unless both are one repository. A repository {@code toCreate} is not asked for: {@link GitHubFacts}
+     * would keep the answer "none".
+     */
+    private void formerName(String repo, boolean toCreate) throws Refusal {
+        Optional<Catalog> index = catalog.catalog();
+        if (index.isEmpty()) return;
+        List<String> holders = Stream.concat(
+                index.get().plugins().stream().filter(p -> p.formerly().stream().anyMatch(repo::equalsIgnoreCase))
+                        .map(Catalog.Plugin::repo),
+                index.get().bots().stream().filter(b -> b.formerly().stream().anyMatch(repo::equalsIgnoreCase))
+                        .map(Catalog.Bot::repo)).toList();
+        for (String holder : holders) {
+            if (!toCreate && facts.repo(holder).flatMap(is -> facts.repo(repo).map(is::sameAs)).orElse(false)) {
+                continue;
+            }
+            throw new Refusal(holder + ", which the catalog lists, was formerly " + repo + ", and only an admin"
+                    + " lists another repository under that name. Nothing was published.");
+        }
+    }
+
+    /**
      * Rule 4 before anything is tagged: a listed entry keeps its repository and belongs to whoever controls it, or to
      * an admin (the catalog's own exception).
      */
@@ -275,7 +301,10 @@ public final class Publish {
             throw new Refusal("the catalog lists " + path.key() + " for " + held.repo() + ", not " + repo + ", and a"
                     + " listed entry keeps its repository. Nothing was tagged.");
         }
-        if (!EntryGate.controls(login, held.repo(), held.newest().tag(), facts) && !CatalogPr.admin(account, catalog)) {
+        if (EntryGate.isAnotherRepository(held, facts)) {
+            throw new Refusal(EntryGate.anotherRepository(held) + " Nothing was tagged.");
+        }
+        if (!EntryGate.controls(login, held, facts) && !CatalogPr.admin(account, catalog)) {
             throw new Refusal(path.key() + "'s entry belongs to whoever controls " + held.repo() + ", and " + login
                     + " neither made its release " + held.newest().tag() + " nor owns it. Nothing was tagged.");
         }

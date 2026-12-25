@@ -156,6 +156,23 @@ class CatalogPrTest {
     }
 
     @Test
+    void anEntryOfAnotherRepositoryIsNeitherYankedNorUnpublished() {
+        FakeFacts facts = new FakeFacts().repo("somedev/firestone", 2, "", null)
+                .release("somedev/firestone", "v1", "somedev");
+        EntryPath path = EntryPath.parse("bots/somedev__firestone.json").orElseThrow();
+        CatalogPr.Reader catalog = reader(new HashMap<>(Map.of(path.path(), new BotEntry("somedev/firestone",
+                List.of(FakeFacts.botRelease("v1")), false, List.of(), 777, 2))));
+        CatalogPr.Opener host = (change, account, listener) -> Optional.of("opened");
+
+        Refusal yank = assertThrows(Refusal.class, () -> CatalogPr.yank(path, "v1", Optional.of("Broken."),
+                Instant.parse("2026-11-21T10:00:00Z"), SOMEDEV, "test", facts, catalog, host, FakeRunner.QUIET));
+        assertTrue(yank.getMessage().contains("another repository"), yank.getMessage());
+        Refusal unpublish = assertThrows(Refusal.class, () -> CatalogPr.unpublish(path, Optional.empty(), SOMEDEV,
+                "test", facts, catalog, host, FakeRunner.QUIET));
+        assertTrue(unpublish.getMessage().contains("another repository"), unpublish.getMessage());
+    }
+
+    @Test
     void advisoryChange() throws Exception {
         EntryPath path = EntryPath.parse("bots/somedev__firestone.json").orElseThrow();
         Map<String, Entry> held = Map.of(path.path(), new BotEntry("somedev/firestone",

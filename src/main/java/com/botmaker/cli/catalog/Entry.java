@@ -39,8 +39,28 @@ public sealed interface Entry permits BotEntry, PluginEntry {
      */
     List<String> formerly();
 
-    /** The same entry at {@code slug}, its {@link #repo()} appended to {@link #formerly()}: a move, nothing else. */
-    Entry moved(String slug);
+    /**
+     * GitHub's number for the repository, which a rename and a transfer keep, so the entry is that repository and not
+     * whichever holds its name (2026-12-25). {@code 0}, and left out of the file, for an entry listed before then.
+     */
+    long repositoryId();
+
+    /** GitHub's number for the account that owned the repository when it was listed or last moved; {@code 0} as above. */
+    long ownerId();
+
+    /** The same entry carrying {@code repo}'s ids; unchanged when GitHub's id is not known. */
+    Entry identified(EntryFacts.Repo repo);
+
+    /** Whether {@code repo}, what GitHub holds at the entry's name now, is the one listed. An entry with no id says yes. */
+    default boolean isListed(EntryFacts.Repo repo) {
+        return repositoryId() == 0 || repositoryId() == repo.id();
+    }
+
+    /**
+     * The same entry at {@code slug}, its {@link #repo()} appended to {@link #formerly()}, owned by {@code ownerId}
+     * now: a move, nothing else. An entry with no ids gets none.
+     */
+    Entry moved(String slug, long ownerId);
 
     /** {@link #formerly()} with {@code repo} after the others, and without {@code to}, the slug moved to. */
     default List<String> formerlyAnd(String repo, String to) {
@@ -94,6 +114,13 @@ public sealed interface Entry permits BotEntry, PluginEntry {
     static String required(String value, String field) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException("missing \"" + field + "\"");
         return value;
+    }
+
+    /** Refuses ids no entry holds: a negative one, or one without the other. */
+    static void ids(long repositoryId, long ownerId) {
+        if (repositoryId < 0 || ownerId < 0 || (repositoryId == 0) != (ownerId == 0)) {
+            throw new IllegalArgumentException("\"repositoryId\" and \"ownerId\" are GitHub's numbers, both or neither");
+        }
     }
 
     /**

@@ -326,7 +326,8 @@ public final class CatalogPr {
                 + path.path() + "), or GitHub did not answer."));
         String newest = held.newest().tag();
         try {
-            if (!EntryGate.controls(login, held.repo(), newest, facts)) {
+            if (EntryGate.isAnotherRepository(held, facts)) throw new Refusal(EntryGate.anotherRepository(held));
+            if (!EntryGate.controls(login, held, facts)) {
                 throw new Refusal("only whoever controls " + held.repo() + " may change this entry, and " + login
                         + " neither made its release " + newest + " nor owns it.");
             }
@@ -366,7 +367,11 @@ public final class CatalogPr {
                 + String.join(", ", held.releases().stream().map(ApprovedRelease::tag).toList()) + "."));
         String newest = held.newest().tag();
         try {
-            if (!admin(account, catalog) && !EntryGate.controls(account.login(), held.repo(), newest, facts)) {
+            boolean admin = admin(account, catalog);
+            if ((!admin || reason.isEmpty()) && EntryGate.isAnotherRepository(held, facts)) {
+                throw new Refusal(EntryGate.anotherRepository(held));
+            }
+            if (!admin && !EntryGate.controls(account.login(), held, facts)) {
                 throw new Refusal("only whoever controls " + held.repo() + " or an admin may yank its releases, and "
                         + account.login() + " neither made its release " + newest + " nor owns it.");
             }

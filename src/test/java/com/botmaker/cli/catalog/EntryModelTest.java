@@ -120,6 +120,21 @@ class EntryModelTest {
                 "a bot release writes no hashes");
     }
 
+    @Test
+    void theRepositorysIdsAreWrittenTogetherOrNotAtAll() throws IOException {
+        assertFalse(FakeFacts.json(bot("a/b", false)).contains("Id\""), "unknown ids are left out");
+        List<ApprovedRelease> releases = List.of(FakeFacts.botRelease("v1"));
+        BotEntry known = new BotEntry("a/b", releases, true, List.of(), 1_330_995_542_000L, 7);
+        Path file = Files.writeString(dir.resolve("ids.json"), FakeFacts.json(known));
+        assertEquals(known, BotEntry.read(file));
+        assertEquals(known.withDetached(false).repositoryId(), known.repositoryId());
+        assertEquals(7, ((BotEntry) known.appended(FakeFacts.botRelease("v2"))).ownerId());
+        assertEquals(9, known.moved("c/b", 9).ownerId());
+        assertEquals(0, bot("a/b", false).moved("c/b", 9).ownerId(), "an entry with no ids gets none by moving");
+        assertThrows(IllegalArgumentException.class, () -> new BotEntry("a/b", releases, false, List.of(), 5, 0));
+        assertThrows(IllegalArgumentException.class, () -> new BotEntry("a/b", releases, false, List.of(), -5, 7));
+    }
+
     private static BotEntry bot(String repo, boolean detached) {
         return new BotEntry(repo, List.of(FakeFacts.botRelease("v1")), detached);
     }
