@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - A release's packages are built with tools of a fixed version, each checked against its sum.
+- The dnf and apt repositories take a release only when it is signed, its rpm included.
 - **A catalog entry is tied to its repository's GitHub id.** A new entry carries `repositoryId` and `ownerId`, written
   by `plugin publish` and `bot publish`. When GitHub has another repository at an entry's name, its releases, yanks and
   removals are refused and the index leaves it out, with a line in its report.

@@ -17,7 +17,7 @@ nothing worth having and would still force one runner per target OS.
 at run time). A closed-world image cannot, and no reflection configuration fixes it, because the classes do
 not exist at image-build time.
 
-**The packages carry no signature of their own**, and that is deliberate: the Pages repositories sign their
-*indexes* (`repomd.xml.asc`, `InRelease`), an index carries the checksum of every package it lists, so the
-signature already covers the payload. A package-level signature would verify the same bytes twice and would
-need the private key on the build runner as a file.
+**The rpm is signed and the deb is not.** apt accepts a package by the signed index (`InRelease`) that carries its
+checksum; dnf's `gpgcheck` also wants a signature in the package's own header (`packaging/nfpm.yaml` says how v0.0.3
+showed it). `build-repo.sh` refuses an rpm the release key did not sign, and a tag with no key (2026-12-25): only a
+dry run off a tag builds an unsigned repository.

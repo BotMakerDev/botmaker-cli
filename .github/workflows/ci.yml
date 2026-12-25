@@ -244,7 +244,7 @@ jobs:
       # The key is written out of the same GPG_PRIVATE_KEY secret the pages job imports — base64 of the
       # armored private key, which is what nfpm's key_file wants directly, so there is no gpg import on
       # this runner. With the secrets absent NFPM_RPM_KEY_FILE stays empty and nfpm builds an unsigned
-      # package, which is what a fork's tag build gets.
+      # package, which is what a fork's tag build gets; the pages job then refuses to publish it.
       - name: Build the rpm and the deb
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -269,11 +269,9 @@ jobs:
           /tmp/nfpm package -f packaging/nfpm.yaml -p deb -t target/botmaker.deb
           rm -f "${RUNNER_TEMP}/botmaker-signing.asc"
           ls -la target/botmaker.rpm target/botmaker.deb
-          # No post-check that the signature is really on the package: nfpm exits 1 on every way signing can
+          # No check here that the signature is really on the package: nfpm exits 1 on every way signing can
           # go wrong (`failed to create signatures: … private key checksum failure` for a bad passphrase,
-          # `reading PGP key file` for a missing one), so a green step already means a signed rpm. A check
-          # with `rpm -qp` would also make this step depend on the rpm tools being present on an Ubuntu
-          # runner, which is the thing packaging with nfpm exists to avoid.
+          # `reading PGP key file` for a missing one). build-repo.sh checks it in the pages job, which has rpm.
 
       # The packages are what the dnf/apt repositories are built from, on a different runner.
       - name: Upload the packages
@@ -337,11 +335,12 @@ jobs:
           name: linux-packages
           path: artifacts
 
-      # createrepo_c writes the dnf metadata; apt-ftparchive (apt-utils) writes Packages/Release.
+      # createrepo_c writes the dnf metadata; apt-ftparchive (apt-utils) writes Packages/Release; rpm checks the
+      # package's signature.
       - name: Install repository tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y createrepo-c apt-utils
+          sudo apt-get install -y createrepo-c apt-utils rpm
 
       - name: Import signing key
         if: env.GPG_KEY_ID != ''

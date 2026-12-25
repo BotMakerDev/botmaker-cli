@@ -44,8 +44,26 @@ DEB="${debs[0]}"
 SIGNING=0
 if [ "${BOTMAKER_SIGN:-0}" = "1" ] && [ -n "${GPG_KEY_ID:-}" ]; then
   SIGNING=1
+elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+  # A tag deploys the real site: never one whose snippets turn the checks off.
+  echo "::error::a tag's repositories are signed: GPG_KEY_ID and GPG_PRIVATE_KEY are missing."
+  exit 1
 else
   echo "::warning::signing not configured — publishing a repository nothing can verify."
+fi
+
+# The rpm carries this key's signature, or dnf refuses it under gpgcheck=1 on every user's machine. Read from the
+# words: rpmkeys exits 0 on an unsigned rpm whose digests are right.
+if [ "${SIGNING}" = "1" ]; then
+  RPM_KEYS="$(mktemp -d)"
+  trap 'rm -rf "${RPM_KEYS}"' EXIT
+  gpg --export --armor "${GPG_KEY_ID}" > "${RPM_KEYS}/key.asc"
+  rpmkeys --dbpath "${RPM_KEYS}" --import "${RPM_KEYS}/key.asc"
+  checked="$(LC_ALL=C rpmkeys --dbpath "${RPM_KEYS}" --checksig "${RPM}" || true)"
+  [[ "${checked}" == *": digests signatures OK" ]] || {
+    echo "::error::the rpm is not signed by ${GPG_KEY_ID}: ${checked}"
+    exit 1
+  }
 fi
 
 # gpg in batch/loopback mode, matching how ci.yml imports the key.
