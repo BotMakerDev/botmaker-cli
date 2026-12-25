@@ -31,7 +31,9 @@ fi
 # makepkg refuses to run as root, and the container's only user is root. The folder is handed back to the
 # runner's own uid afterwards: the container's builder is 1000, GitHub's runner user 1001, and mktemp's 700
 # would otherwise lock the runner out of the files it pushes.
-docker run --rm -v "$work:/pkg" -e OWNER="$(id -u):$(id -g)" archlinux:latest bash -c '
+# The image is archlinux:latest of 2026-12-22, by its digest. Nothing is installed in it, so it need not be newer.
+image="archlinux@sha256:ff915a70e9b20e35d4bd0b596df4d5955ad252c3df03b9fcc8f71890ea5ae334"
+docker run --rm -v "$work:/pkg" -e OWNER="$(id -u):$(id -g)" "$image" bash -c '
   set -e
   useradd -m builder
   chown -R builder /pkg
