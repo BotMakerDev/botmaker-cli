@@ -102,6 +102,17 @@ class MigrationEditsTest {
         assertTrue(owed.anyOpen());
     }
 
+    /** The old form beside the new one would not compile: it is listed as changed, and not offered to be put back. */
+    @Test
+    void aMemberChangedIsListedWithItsChange(@TempDir Path dir) throws IOException {
+        String changed = API.replace("public static String greet(String who) { return \"Hello, \" + who; }",
+                "public String greet(String who) { return \"Hello, \" + who; }")
+                .replace("return greet(who);", "return said(who);");
+        Owed.Item item = item(Owed.of(plugin(dir, Map.of("p/Api.java", changed))), "p.Api#greet(String)");
+        assertTrue(item.gone() && item.open() && !item.restorable(), item::toString);
+        assertEquals("is no longer static", item.change());
+    }
+
     @Test
     void aRuleIsWrittenIntoANewMigrationsClassWithItsImports(@TempDir Path dir) throws IOException {
         Owed owed = Owed.of(plugin(dir, Map.of("p/Api.java", API)));
@@ -183,7 +194,7 @@ class MigrationEditsTest {
     @Test
     void aWholeTypeIsNeverRestored(@TempDir Path dir) throws IOException {
         Owed owed = Owed.of(plugin(dir, Map.of("p/Api.java", API)));
-        Owed.Item type = new Owed.Item(Migrate.Kind.TYPE, "p.Helper", "", List.of(), "p.Helper", true,
+        Owed.Item type = new Owed.Item(Migrate.Kind.TYPE, "p.Helper", "", List.of(), "p.Helper", true, "",
                 Owed.State.OPEN, "", null, null, false);
         assertTrue(org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
                 () -> MigrationEdits.restore(root(dir), type, owed.lastSources(), () -> true)).getMessage()

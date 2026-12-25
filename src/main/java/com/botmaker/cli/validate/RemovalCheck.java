@@ -9,19 +9,19 @@ import com.botmaker.cli.validate.PluginApi.Type;
 import com.botmaker.plugin.api.meta.Migrate;
 
 import java.io.IOException;
+import java.lang.reflect.AccessFlag;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -32,7 +32,9 @@ import java.util.stream.Stream;
  *
  * <p>An element is gone when the last release's jar has it and this one lacks it, by kind, owner, name and erased
  * parameter types: a member moved to a supertype is not gone, and neither is one whose return type alone changed, which
- * the upgrade retypes. The plugin's own half and {@code internal} packages are left out on both sides
+ * the upgrade retypes. A member made static, or no longer static, or public then and protected now, is still there and
+ * breaks a bot all the same: it is held to the same rules, and worded as the change it is ({@link How}, 2026-12-25).
+ * The plugin's own half and {@code internal} packages are left out on both sides, each side's by its own pom
  * ({@link MigrationCheck#bot}).
  */
 final class RemovalCheck {
@@ -51,10 +53,9 @@ final class RemovalCheck {
         if (last.missing() != null) return CheckResult.skip(Check.REMOVALS, last.missing());
         if (last.first()) return CheckResult.pass(Check.REMOVALS, "a first release: nothing came before it");
         Path own = subject.classpath().getFirst();
-        Predicate<String> bot = MigrationCheck.bot(own);
-        PluginApi before = PluginApi.read(last.classes());
-        PluginApi now = PluginApi.read(own);
-        List<Element> gone = gone(before, now, bot, subject.classpath());
+        Release released = Release.read(last.classes());
+        PluginApi before = released.api();
+        List<Gone> gone = gone(released, Release.read(own), subject.classpath());
 
         Map<String, Boolean> listed = new LinkedHashMap<>();
         try {
@@ -72,25 +73,29 @@ final class RemovalCheck {
         }
 
         List<String> open = new ArrayList<>();
-        for (Element element : gone) {
+        for (Gone each : gone) {
+            Element element = each.element();
             String names = listing(element, listed.keySet());
             if (names != null) {
                 listed.put(names, true);
                 continue;
             }
             if (!marked(element, before)) {
-                open.add(element.display() + " is gone, and " + last.version() + " did not deprecate it for removal."
-                        + " Bring it back deprecated, with a @Migrate rule or @Migrate.Dropped, and delete it in the"
-                        + " release after; or list it in the pom's <" + REMOVED + "> to remove it now");
+                open.add(each.display() + ", and " + last.version() + " did not deprecate it for removal."
+                        + (each.changed() ? " Put it back as it was, and give its new form another name; or deprecate"
+                        + " it as it was, with a @Migrate rule or @Migrate.Dropped, and change it in the release after"
+                        : " Bring it back deprecated, with a @Migrate rule or @Migrate.Dropped, and delete it in the"
+                        + " release after; or list it in the pom's <" + REMOVED + "> to remove it now"));
             } else if (coverage != null && !coverage.covered(element)) {
-                open.add(element.display() + " is gone, and " + last.version() + " deprecated it with no @Migrate"
-                        + " rule, no body that is one and no @Migrate.Dropped: a bot meets nothing in its place. List"
-                        + " it in the pom's <" + REMOVED + "> to remove it so");
+                open.add(each.display() + ", and " + last.version() + " deprecated it with no @Migrate"
+                        + " rule, no body that is one and no @Migrate.Dropped: a bot meets nothing in its place. "
+                        + (each.changed() ? "Put it back as it was, with one of them, and change it in the release"
+                        + " after" : "List it in the pom's <" + REMOVED + "> to remove it so"));
             }
         }
         // A listing of a library type gone is LibraryRemovalCheck's: it removes something, from the library.
-        for (Element element : LibraryRemovalCheck.gone(subject)) {
-            String names = listing(element, listed.keySet());
+        for (Gone each : LibraryRemovalCheck.gone(subject)) {
+            String names = listing(each.element(), listed.keySet());
             if (names != null) listed.put(names, true);
         }
         // The library's two jars not had: a listing may be of one of its types, so none is called stale.
@@ -105,8 +110,8 @@ final class RemovalCheck {
         }
         // No sources jar, or one that could not be fetched: the deprecation alone is taken, and said louder than a pass.
         if (coverage == null && !gone.isEmpty()) {
-            List<String> detail = new ArrayList<>(List.of(gone.size() + " element(s) of " + last.version() + " gone,"
-                    + " each announced or listed; " + last.version() + "'s sources jar could not be had, so its"
+            List<String> detail = new ArrayList<>(List.of(gone.size() + " element(s) of " + last.version() + " gone or"
+                    + " changed, each announced or listed; " + last.version() + "'s sources jar could not be had, so its"
                     + " deprecation alone was taken as enough"));
             detail.addAll(unused);
             return CheckResult.warn(Check.REMOVALS, detail);
@@ -114,27 +119,88 @@ final class RemovalCheck {
         if (!unused.isEmpty()) return CheckResult.warn(Check.REMOVALS, unused);
         return CheckResult.pass(Check.REMOVALS, gone.isEmpty()
                 ? "nothing " + last.version() + " offered a bot is gone"
-                : gone.size() + " element(s) of " + last.version() + " gone, each announced or listed");
+                : gone.size() + " element(s) of " + last.version() + " gone or changed, each announced or listed");
+    }
+
+    /** How a bot's use of an element of the last release breaks. */
+    enum How {
+        GONE("is gone"),
+        MADE_STATIC("was made static"),
+        MADE_INSTANCE("is no longer static"),
+        MADE_PROTECTED("was made protected");
+
+        private final String text;
+
+        How(String text) {
+            this.text = text;
+        }
+
+        String text() {
+            return text;
+        }
+    }
+
+    /** An element of the last release, as that release declares it, that a bot's use breaks on, and how. */
+    record Gone(Element element, How how) {
+
+        /** Whether the element is still there, in another form. */
+        boolean changed() {
+            return how != How.GONE;
+        }
+
+        /** {@code a.Api#old(String) is gone}. */
+        String display() {
+            return element.display() + " " + how.text();
+        }
+    }
+
+    /** One release's jar or classes directory: what it declares, and which of it a bot can name, by its own pom. */
+    record Release(PluginApi api, List<Element> shown) {
+
+        static Release read(Path entry) {
+            PluginApi api = PluginApi.read(entry);
+            return new Release(api, api.elements(MigrationCheck.bot(entry)));
+        }
     }
 
     /**
-     * What a bot could name in {@code before} that {@code now} lacks: a type gone said once, not again for each of its
-     * members, and a member a supertype of its owner still declares not gone.
+     * What a bot could name in {@code before} that {@code now} lacks, or has in a form its use does not compile with: a
+     * type gone said once, not again for each of its members, and a member a supertype of its owner still declares not
+     * gone. {@code classpath} is this build's, its own entry first.
      */
-    static List<Element> gone(PluginApi before, PluginApi now, Predicate<String> bot, List<Path> classpath) {
-        Set<String> kept = new HashSet<>();
-        now.elements(bot).forEach(element -> kept.add(element.key()));
-        List<Element> gone = new ArrayList<>();
+    static List<Gone> gone(Release before, Release now, List<Path> classpath) {
+        Map<String, Element> kept = new HashMap<>();
+        now.shown().forEach(element -> kept.put(element.key(), element));
         Set<String> goneTypes = new HashSet<>();
-        for (Element element : before.elements(bot)) {
-            if (kept.contains(element.key())) continue;
-            if (element.kind() == Migrate.Kind.TYPE) goneTypes.add(element.owner());
-            gone.add(element);
+        for (Element element : before.shown()) {
+            if (element.kind() == Migrate.Kind.TYPE && !kept.containsKey(element.key())) goneTypes.add(element.owner());
         }
-        gone.removeIf(element -> element.kind() != Migrate.Kind.TYPE && goneTypes.contains(element.owner()));
-        Supertypes supertypes = new Supertypes(now, classpath);
-        if (!gone.isEmpty()) gone.removeIf(supertypes::declare);
+        Supertypes supertypes = new Supertypes(now.api(), classpath);
+        List<Gone> gone = new ArrayList<>();
+        for (Element element : before.shown()) {
+            boolean type = element.kind() == Migrate.Kind.TYPE;
+            if (!type && goneTypes.contains(element.owner())) continue;
+            Element left = kept.get(element.key());
+            if (left != null) {
+                if (!type) change(element, left, before.api()).ifPresent(how -> gone.add(new Gone(element, how)));
+                continue;
+            }
+            // Inherited in another form (Object's protected clone()), what the owner declared is gone all the same.
+            boolean inherited = supertypes.declaration(element)
+                    .filter(each -> change(element, each, before.api()).isEmpty()).isPresent();
+            if (!inherited) gone.add(new Gone(element, How.GONE));
+        }
         return gone;
+    }
+
+    /** What changed from {@code was} to {@code is}, one member in two releases, that a bot's use breaks on. */
+    private static Optional<How> change(Element was, Element is, PluginApi before) {
+        if (was.isStatic() != is.isStatic()) return Optional.of(is.isStatic() ? How.MADE_STATIC : How.MADE_INSTANCE);
+        if (!was.isPublic() || is.isPublic()) return Optional.empty();
+        // An abstract class's constructor is only ever called by a subclass, which a protected one serves too.
+        boolean subclassed = was.kind() == Migrate.Kind.CONSTRUCTOR
+                && before.type(was.owner()).filter(owner -> owner.is(AccessFlag.ABSTRACT)).isPresent();
+        return subclassed ? Optional.empty() : Optional.of(How.MADE_PROTECTED);
     }
 
     /** Whether the last release marked {@code element} for removal, itself or a type it is in. */
@@ -160,8 +226,13 @@ final class RemovalCheck {
         return null;
     }
 
-    /** Whether a gone member is still there for a bot, declared by a supertype of its owner. */
+    /**
+     * Where a member its owner no longer declares is still there for a bot: a supertype of the owner, in this release,
+     * on its classpath or in the JDK.
+     */
     private static final class Supertypes {
+
+        private static final String OBJECT = Object.class.getName();
 
         private final PluginApi now;
         private final List<Path> classpath;
@@ -173,24 +244,41 @@ final class RemovalCheck {
             this.classpath = classpath;
         }
 
-        boolean declare(Element element) {
-            if (element.kind() == Migrate.Kind.TYPE || element.kind() == Migrate.Kind.CONSTRUCTOR) return false;
+        /** The nearest supertype's declaration of {@code element}, a member. */
+        Optional<Element> declaration(Element element) {
+            if (element.kind() == Migrate.Kind.TYPE || element.kind() == Migrate.Kind.CONSTRUCTOR) {
+                return Optional.empty();
+            }
             Type owner = now.type(element.owner()).orElse(null);
-            if (owner == null) return false;
+            if (owner == null) return Optional.empty();
             Deque<String> next = new ArrayDeque<>(supertypes(owner));
-            Set<String> seen = new LinkedHashSet<>();
+            Set<String> seen = new HashSet<>();
             while (!next.isEmpty()) {
                 String name = next.pop();
                 if (!seen.add(name)) continue;
-                Type type = now.type(name).or(() -> rest().flatMap(api -> api.type(name))).orElse(null);
+                Type type = now.type(name).or(() -> rest().flatMap(api -> api.type(name)))
+                        .or(() -> PluginApi.platform(name)).orElse(null);
                 if (type == null) continue;
-                boolean declares = type.members().stream().anyMatch(m -> m.kind() == element.kind()
-                        && m.name().equals(element.name()) && m.descriptor().equals(element.descriptor())
-                        && m.visible());
-                if (declares) return true;
+                Optional<Element> declared = declared(type, element);
+                if (declared.isPresent()) return declared;
                 next.addAll(supertypes(type));
             }
-            return false;
+            // Last, since every type has it and any other supertype overrides it; an interface's class file names it not.
+            return PluginApi.platform(OBJECT).flatMap(type -> declared(type, element));
+        }
+
+        private static Optional<Element> declared(Type type, Element element) {
+            // An interface's static method is called on the interface alone: no type inherits it.
+            boolean uninherited = type.is(AccessFlag.INTERFACE) && element.kind() == Migrate.Kind.METHOD;
+            return type.members().stream().filter(m -> m.kind() == element.kind() && m.name().equals(element.name())
+                    && m.descriptor().equals(element.descriptor()) && m.visible() && !(uninherited && m.isStatic()))
+                    .findFirst();
+        }
+
+        private static List<String> supertypes(Type type) {
+            List<String> out = new ArrayList<>(type.interfaces());
+            if (type.superName() != null && !type.superName().equals(OBJECT)) out.addFirst(type.superName());
+            return out;
         }
 
         private Optional<PluginApi> rest() {
@@ -198,12 +286,6 @@ final class RemovalCheck {
             if (rest == null) rest = PluginApi.read(classpath.subList(1, classpath.size()).toArray(Path[]::new));
             return Optional.of(rest);
         }
-    }
-
-    private static List<String> supertypes(Type type) {
-        List<String> out = new ArrayList<>(type.interfaces());
-        if (type.superName() != null && !type.superName().equals("java.lang.Object")) out.addFirst(type.superName());
-        return out;
     }
 
     /** The names {@value #REMOVED} lists in {@code pom}, as written; none without a pom. */

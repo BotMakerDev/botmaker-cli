@@ -4,6 +4,7 @@
 package com.botmaker.cli.validate;
 
 import com.botmaker.cli.validate.PluginApi.Element;
+import com.botmaker.cli.validate.RemovalCheck.Release;
 import com.botmaker.java.index.nav.OwnBody;
 import com.botmaker.plugin.api.meta.Migrate;
 import com.botmaker.plugin.host.PluginPoms;
@@ -16,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Predicate;
 
 /**
  * What a plugin owes the bots built on it (2026-12-16, {@code botmaker plugin migrate}): each element it deprecates for
@@ -68,7 +68,10 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
      * @param name       a method's or field's name; empty for a type and a constructor
      * @param params     its parameters' simple types, as a rule's signature writes them
      * @param display    how a report names it
-     * @param gone       whether it is gone since the last release, rather than deprecated in this build
+     * @param gone       whether a bot's use of it breaks since the last release, rather than it being deprecated in this
+     *                   build
+     * @param change     for one gone that is still there in another form, how it changed ({@code was made static}); else
+     *                   empty
      * @param state      how it stands
      * @param why        for an open one, why; else empty
      * @param file       the source declaring it, below the source root ({@code a/Api.java}); {@code null} when gone
@@ -76,10 +79,21 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
      * @param restorable whether it is a member gone while its type stays, which can be put back from the last release
      */
     public record Item(Migrate.Kind kind, String owner, String name, List<String> params, String display, boolean gone,
-                       State state, String why, String file, OwnBody.Rule rule, boolean restorable) {
+                       String change, State state, String why, String file, OwnBody.Rule rule, boolean restorable) {
 
         public Item {
             params = List.copyOf(params);
+        }
+
+        /** One with no declaration read, so no rule to write. */
+        private static Item unread(Element element, boolean gone, String change, State state, String why,
+                                   boolean restorable) {
+            return new Item(element.kind(), element.owner(), element.name(), element.params(), element.display(), gone,
+                    change, state, why, null, null, restorable);
+        }
+
+        public boolean changed() {
+            return !change.isEmpty();
         }
 
         public boolean open() {
@@ -106,25 +120,24 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
     public static Owed of(PluginSubject subject) throws IOException {
         Path own = subject.classpath().getFirst();
         List<Path> rest = subject.classpath().subList(1, subject.classpath().size());
-        Predicate<String> bot = MigrationCheck.bot(own);
-        PluginApi now = PluginApi.read(own);
+        Release build = Release.read(own);
+        PluginApi now = build.api();
         List<PluginPoms.PluginPom> poms = PluginPoms.read(own);
         String pluginClass = poms.size() == 1 ? poms.getFirst().pluginClass() : null;
         List<Item> items = new ArrayList<>();
         List<String> notes = new ArrayList<>();
 
-        List<Element> deprecated = now.elements(bot).stream().filter(Element::forRemoval).toList();
+        List<Element> deprecated = build.shown().stream().filter(Element::forRemoval).toList();
         if (!deprecated.isEmpty()) {
             Map<String, String> sources = MigrationCheck.sources(subject.pom(), own);
             if (sources == null) {
                 notes.add("no sources beside the pom or the jar: how each deprecated element stands is unknown");
                 for (Element element : deprecated) {
-                    items.add(new Item(element.kind(), element.owner(), element.name(), element.params(),
-                            element.display(), false, State.UNREAD, "", null, null, false));
+                    items.add(Item.unread(element, false, "", State.UNREAD, "", false));
                 }
             } else {
                 MigrationCheck.Coverage coverage = MigrationCheck.coverage(now, sources, own, rest);
-                for (Element element : deprecated) items.add(item(element, false, coverage, null, false));
+                for (Element element : deprecated) items.add(item(element, false, "", coverage, null, false));
             }
         }
 
@@ -132,7 +145,8 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
         if (last.missing() != null) {
             notes.add("the last release could not be compared with: " + last.missing());
         } else if (!last.first()) {
-            PluginApi before = PluginApi.read(last.classes());
+            Release released = Release.read(last.classes());
+            PluginApi before = released.api();
             Set<String> listed = new LinkedHashSet<>(RemovalCheck.removed(subject.pom()));
             MigrationCheck.Coverage coverage = null;
             if (last.sources() == null) {
@@ -141,28 +155,29 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
             } else {
                 coverage = MigrationCheck.coverage(before, RemovalCheck.sources(last.sources()), last.classes(), rest);
             }
-            for (Element element : RemovalCheck.gone(before, now, bot, subject.classpath())) {
-                boolean stays = element.kind() != Migrate.Kind.TYPE && now.type(element.owner()).isPresent();
+            for (RemovalCheck.Gone each : RemovalCheck.gone(released, build, subject.classpath())) {
+                Element element = each.element();
+                String change = each.changed() ? each.how().text() : "";
+                // A member changed is still declared: the old one put back beside it would not compile.
+                boolean stays = !each.changed() && element.kind() != Migrate.Kind.TYPE
+                        && now.type(element.owner()).isPresent();
                 if (RemovalCheck.listing(element, listed) != null) {
-                    items.add(new Item(element.kind(), element.owner(), element.name(), element.params(),
-                            element.display(), true, State.LISTED, "", null, null, false));
+                    items.add(Item.unread(element, true, change, State.LISTED, "", false));
                 } else if (!RemovalCheck.marked(element, before)) {
-                    items.add(new Item(element.kind(), element.owner(), element.name(), element.params(),
-                            element.display(), true, State.OPEN, last.version() + " did not deprecate it for removal",
-                            null, null, stays));
+                    items.add(Item.unread(element, true, change, State.OPEN,
+                            last.version() + " did not deprecate it for removal", stays));
                 } else if (coverage == null) {
-                    items.add(new Item(element.kind(), element.owner(), element.name(), element.params(),
-                            element.display(), true, State.UNREAD, "", null, null, false));
+                    items.add(Item.unread(element, true, change, State.UNREAD, "", false));
                 } else {
-                    items.add(item(element, true, coverage, last.version(), stays));
+                    items.add(item(element, true, change, coverage, last.version(), stays));
                 }
             }
         }
         return new Owed(last, pluginClass, items, notes);
     }
 
-    private static Item item(Element element, boolean gone, MigrationCheck.Coverage coverage, String version,
-                             boolean stays) {
+    private static Item item(Element element, boolean gone, String change, MigrationCheck.Coverage coverage,
+                             String version, boolean stays) {
         Optional<OwnBody> body = coverage.body(element);
         State state;
         String why = "";
@@ -179,6 +194,6 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
         String file = gone ? null : body.map(each -> each.file().toString().replace('\\', '/')).orElse(null);
         OwnBody.Rule rule = gone ? null : body.map(OwnBody::rule).orElse(null);
         return new Item(element.kind(), element.owner(), element.name(), element.params(), element.display(), gone,
-                state, why, file, rule,gone && state == State.OPEN && stays);
+                change, state, why, file, rule, gone && state == State.OPEN && stays);
     }
 }

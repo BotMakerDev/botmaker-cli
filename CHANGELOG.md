@@ -37,6 +37,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   after 60 seconds, while the core went on with it.
 - `mcp-bridge`: a call that breaks after the core was sent it says why, and that it may have been carried out. It was
   answered as "BotMaker's core is not running", which invites a second call.
+- **`plugin check` sees a member that is still there and breaks a bot all the same**: made static, no longer static, or
+  public in the last release and protected now. `removals`, `library-removals` and `plugin migrate` say it as a change.
+- `plugin check` no longer refuses a deleted override that a JDK type still declares with the same parameters,
+  `toString()` among them.
+- `plugin check` and `plugin migrate` read the last release with its own plugin package. A plugin class moved into the
+  API's package hid every removal.
+- The rule `library-removals` says to write for a field names its kind, and the receiver of an instance field. Written as
+  advised before, it did not pass.
+- The catalog's check warns on the pull request about each check that did not run, and asks for a re-run when the last
+  release could not be fetched.
 - `plugin migrate`, run from a repository whose plugin is one of its modules, writes, drops and restores in that module.
   It looked for the sources beside the repository's own pom and found none.
 

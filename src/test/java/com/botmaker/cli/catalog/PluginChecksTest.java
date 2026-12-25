@@ -3,6 +3,10 @@
 
 package com.botmaker.cli.catalog;
 
+import com.botmaker.cli.validate.Check;
+import com.botmaker.cli.validate.CheckResult;
+import com.botmaker.cli.validate.LastRelease;
+import com.botmaker.cli.validate.PluginSubject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -12,6 +16,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PluginChecksTest {
@@ -51,6 +56,24 @@ class PluginChecksTest {
         List<Finding> findings = PluginChecks.resolvedFindings(PATH, "com.github.somedev:thing", pinned, List.of(jar));
         assertTrue(findings.getFirst().message().contains("the jar Maven resolved"), findings.toString());
         assertTrue(Finding.refused(PluginChecks.resolvedFindings(PATH, "com.github.somedev:thing", pinned, List.of())));
+    }
+
+    /** A check nobody could ask refuses nothing, and the pull request says it was not asked. */
+    @Test
+    void a_skipped_check_is_a_warning_and_a_last_release_not_fetched_asks_for_a_re_run() {
+        PluginSubject subject = PluginSubject.local(List.of(), null);
+        List<CheckResult> results = List.of(CheckResult.pass(Check.LOADS, "1 plugin"),
+                CheckResult.skip(Check.EDITORS, "no JavaFX"), CheckResult.skip(Check.REMOVALS, "could not fetch v0"));
+
+        List<Finding> unfetched = PluginChecks.skipped(PATH, subject.after(LastRelease.unknown("could not fetch v0")),
+                results);
+        assertFalse(Finding.refused(unfetched));
+        assertEquals(List.of("the check editors did not run: no JavaFX",
+                "the check removals did not run: could not fetch v0. Re-run the check."),
+                unfetched.stream().map(Finding::message).toList());
+
+        List<Finding> unread = PluginChecks.skipped(PATH, subject.after(LastRelease.none()), results);
+        assertEquals("the check removals did not run: could not fetch v0", unread.getLast().message());
     }
 
     private static final PluginEntry THING = new PluginEntry("somedev/thing",

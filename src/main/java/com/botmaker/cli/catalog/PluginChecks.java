@@ -4,9 +4,11 @@
 package com.botmaker.cli.catalog;
 
 import com.botmaker.cli.Subjects;
+import com.botmaker.cli.validate.Check;
 import com.botmaker.cli.validate.CheckResult;
 import com.botmaker.cli.validate.PluginSubject;
 import com.botmaker.cli.validate.PluginValidator;
+import com.botmaker.cli.validate.Status;
 import com.botmaker.plugin.host.PluginCoordinate;
 
 import java.io.IOException;
@@ -62,7 +64,21 @@ public final class PluginChecks {
             return List.of(Finding.error(path, "the plugin checks fail: " + String.join(", ", results.stream()
                     .filter(CheckResult::failed).map(r -> r.check().id() + " (" + String.join("; ", r.detail()) + ")").toList())));
         }
-        return List.of();
+        return skipped(path, subject, results);
+    }
+
+    /**
+     * A warning for each check that was not asked, with why: the author's own command prints them, and a pull request
+     * that passed must not read as if everything had been compared. When the last release could not be had, running the
+     * check again may have it.
+     */
+    static List<Finding> skipped(String path, PluginSubject subject, List<CheckResult> results) {
+        boolean unfetched = subject.last().missing() != null;
+        return results.stream().filter(result -> result.status() == Status.SKIP).map(result -> {
+            boolean compares = result.check() == Check.REMOVALS || result.check() == Check.LIBRARY_REMOVALS;
+            return Finding.warning(path, "the check " + result.check().id() + " did not run: "
+                    + String.join("; ", result.detail()) + (unfetched && compares ? ". Re-run the check." : ""));
+        }).toList();
     }
 
     /** Rule 7's second half: the jar and pom JitPack serves now are the bytes the release pins. */

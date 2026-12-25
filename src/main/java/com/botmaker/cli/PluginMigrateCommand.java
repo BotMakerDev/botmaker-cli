@@ -79,7 +79,8 @@ final class PluginMigrateCommand implements Callable<Integer> {
             return 0;
         }
         for (Owed.Item item : owed.items()) {
-            console.out((item.gone() ? "gone  " : "      ") + item.display() + ": " + item.state().label()
+            console.out((item.gone() && !item.changed() ? "gone  " : "      ") + display(item) + ": "
+                    + item.state().label()
                     + (item.why().isEmpty() ? "" : " — " + item.why()));
         }
         if (!owed.anyOpen()) return 0;
@@ -95,6 +96,11 @@ final class PluginMigrateCommand implements Callable<Integer> {
         return settle(console, dir, owed);
     }
 
+    /** {@code a.Api#old(String)}, and how it changed when it is still there in another form. */
+    private static String display(Owed.Item item) {
+        return item.display() + (item.changed() ? " " + item.change() : "");
+    }
+
     /** Asks about each open element; exit 1 when one is left. */
     int settle(Console console, Path dir, Owed owed) throws IOException {
         // The plugin's own module, as the subject was read; the build stays the given folder's, its library with it.
@@ -103,9 +109,11 @@ final class PluginMigrateCommand implements Callable<Integer> {
         for (Owed.Item item : owed.items()) {
             if (!item.open()) continue;
             console.out("");
-            console.out(item.display() + " — " + item.why());
+            console.out(display(item) + " — " + item.why());
             if (item.gone() && !item.restorable()) {
-                console.out("  It cannot be put back here: bring it back by hand, deprecated, or list it in the pom's"
+                console.out(item.changed() ? "  It cannot be put back here: write it as it was by hand, and give its new"
+                        + " form another name."
+                        : "  It cannot be put back here: bring it back by hand, deprecated, or list it in the pom's"
                         + " <botmaker.removed>.");
                 left++;
                 continue;

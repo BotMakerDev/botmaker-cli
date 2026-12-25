@@ -5,6 +5,8 @@ package com.botmaker.cli.validate;
 
 import com.botmaker.cli.validate.LastRelease.Library;
 import com.botmaker.cli.validate.PluginApi.Element;
+import com.botmaker.cli.validate.RemovalCheck.Gone;
+import com.botmaker.cli.validate.RemovalCheck.Release;
 import com.botmaker.plugin.api.meta.Migrate;
 
 import java.io.IOException;
@@ -24,9 +26,10 @@ import java.util.Set;
  * too), or by the pom's {@value RemovalCheck#REMOVED} listing a type gone.
  *
  * <p>Gone is {@link RemovalCheck#gone}'s: by kind, owner, name and erased parameter types, so a member whose
- * parameters changed is gone (reshaped), one moved to a supertype or whose return type alone changed is not. The rules
- * are read from the plugin's sources the build is checked with ({@link MigrationCheck#sources}): the release a bot
- * upgrades to is the one that must carry them.
+ * parameters changed is gone (reshaped), one moved to a supertype or whose return type alone changed is not. One made
+ * static, or no longer static, or protected needs its rule too, as a change. The rules are read from the plugin's
+ * sources the build is checked with ({@link MigrationCheck#sources}): the release a bot upgrades to is the one that
+ * must carry them.
  */
 final class LibraryRemovalCheck {
 
@@ -45,7 +48,7 @@ final class LibraryRemovalCheck {
             return CheckResult.pass(Check.LIBRARY_REMOVALS, last.version() + " pinned no " + library.name()
                     + ": nothing to compare");
         }
-        List<Element> gone = gone(subject);
+        List<Gone> gone = gone(subject);
         if (gone.isEmpty()) {
             return CheckResult.pass(Check.LIBRARY_REMOVALS, "nothing " + library.name() + " offered a bot at "
                     + last.version() + " is gone");
@@ -62,7 +65,7 @@ final class LibraryRemovalCheck {
         }
         if (sources == null) {
             return CheckResult.skip(Check.LIBRARY_REMOVALS, gone.size() + " element(s) of " + library.name()
-                    + " gone since " + last.version() + ", and no sources beside the pom or the jar to read the"
+                    + " gone or changed since " + last.version() + ", and no sources beside the pom or the jar to read the"
                     + " plugin's @Migrate rules from");
         }
         // Rules only: a library element has no body in the plugin's sources, and the plain library no marks.
@@ -71,9 +74,10 @@ final class LibraryRemovalCheck {
         MigrationCheck.Coverage coverage = new MigrationCheck.Coverage(PluginApi.read(library.then()), rules,
                 List.of());
         List<String> open = new ArrayList<>();
-        for (Element element : gone) {
+        for (Gone each : gone) {
+            Element element = each.element();
             if (RemovalCheck.listing(element, listed) != null || coverage.covered(element)) continue;
-            open.add(element.display() + " is gone from " + library.name() + " since " + last.version() + ", and the"
+            open.add(each.display() + (each.changed() ? " in " : " from ") + library.name() + " since " + last.version() + ", and the"
                     + " plugin has no @Migrate rule for it: write " + skeleton(element) + " in the plugin, its body"
                     + " what a bot's use becomes"
                     + (element.kind() == Migrate.Kind.TYPE ? "; or list it in the pom's <" + RemovalCheck.REMOVED
@@ -81,7 +85,7 @@ final class LibraryRemovalCheck {
         }
         if (!open.isEmpty()) return CheckResult.fail(Check.LIBRARY_REMOVALS, open);
         return CheckResult.pass(Check.LIBRARY_REMOVALS, gone.size() + " element(s) of " + library.name() + " gone"
-                + " since " + last.version() + ", each with a rule or listed");
+                + " or changed since " + last.version() + ", each with a rule or listed");
     }
 
     /**
@@ -89,14 +93,13 @@ final class LibraryRemovalCheck {
      * cannot be had. {@link RemovalCheck} asks it too, so a {@value RemovalCheck#REMOVED} entry listing a library type
      * is not said to remove nothing.
      */
-    static List<Element> gone(PluginSubject subject) {
+    static List<Gone> gone(PluginSubject subject) {
         LastRelease last = subject.last();
         Library library = last.library();
         if (library == null || library.then() == null || library.now() == null) return List.of();
         List<Path> classpath = new ArrayList<>(List.of(library.now()));
         subject.classpath().stream().filter(entry -> !entry.equals(library.now())).forEach(classpath::add);
-        return RemovalCheck.gone(PluginApi.read(library.then()), PluginApi.read(library.now()),
-                MigrationCheck.bot(library.now()), classpath);
+        return RemovalCheck.gone(Release.read(library.then()), Release.read(library.now()), classpath);
     }
 
     /** The rule's signature to write, as {@code botmaker plugin migrate} would seed it. */
@@ -105,14 +108,15 @@ final class LibraryRemovalCheck {
         List<String> named = new ArrayList<>();
         for (int i = 0; i < element.params().size(); i++) named.add(element.params().get(i) + " p" + i);
         String params = String.join(", ", named);
+        String self = element.isStatic() ? "" : "@Migrate.Self " + owner + " self";
         return switch (element.kind()) {
             case TYPE -> "@Migrate(name = \"" + element.owner().replace('$', '.') + "\", kind = Migrate.Kind.TYPE)";
-            case FIELD -> "@Migrate(" + owner + ".class) static … " + element.name() + "()";
+            case FIELD -> "@Migrate(value = " + owner + ".class, kind = Migrate.Kind.FIELD) static … " + element.name()
+                    + "(" + self + ")";
             case CONSTRUCTOR -> "@Migrate(value = " + owner + ".class, kind = Migrate.Kind.CONSTRUCTOR) static "
                     + owner + " create(" + params + ")";
             case METHOD -> "@Migrate(" + owner + ".class) static … " + element.name() + "("
-                    + (element.isStatic() ? "" : "@Migrate.Self " + owner + " self" + (params.isEmpty() ? "" : ", "))
-                    + params + ")";
+                    + self + (self.isEmpty() || params.isEmpty() ? "" : ", ") + params + ")";
         };
     }
 }

@@ -536,7 +536,8 @@ class PluginValidatorTest {
     private static PluginSubject released(Path dir, String pom, List<String> before, String... now)
             throws IOException {
         Path old = dir.resolve("old");
-        Path classes = compile(old, before.toArray(String[]::new));
+        // Its own pom beside its classes, as every release's jar has: it says which half was the plugin's then.
+        Path classes = declare(compile(old, before.toArray(String[]::new)), "p.plugin.GoodPlugin").getFirst();
         List<String> sources = new ArrayList<>(List.of(GOOD_API));
         sources.addAll(List.of(now));
         return apartWith(dir.resolve("new"), pom, sources.toArray(String[]::new))
@@ -655,6 +656,98 @@ class PluginValidatorTest {
         assertTrue(removals.detail().getFirst().startsWith("p.Api#gone(String) is gone"), removals::toString);
     }
 
+    /** Still there by name and parameters, and every bot that wrote it stops compiling. */
+    @Test
+    void a_member_made_static_or_not_or_protected_is_a_change_and_a_wider_one_is_none(@TempDir Path dir)
+            throws IOException {
+        String before = """
+                package p;
+                public abstract class Shape {
+                    public Shape() { }
+                    public static String one(String who) { return who; }
+                    public String two() { return ""; }
+                    public String three() { return ""; }
+                    protected String four() { return ""; }
+                }
+                """;
+        String now = """
+                package p;
+                public abstract class Shape {
+                    protected Shape() { }
+                    public String one(String who) { return who; }
+                    public static String two() { return ""; }
+                    protected String three() { return ""; }
+                    public String four() { return ""; }
+                }
+                """;
+        CheckResult changed = result(PluginValidator.validate(released(dir.resolve("a"), GOOD_POM,
+                List.of(GOOD_API, before), now)), Check.REMOVALS);
+        assertEquals(Status.FAIL, changed.status(), changed::toString);
+        assertEquals(List.of("p.Shape#one(String) is no longer static, and v0.1.0 did not deprecate it for removal.",
+                "p.Shape#three() was made protected, and v0.1.0 did not deprecate it for removal.",
+                "p.Shape#two() was made static, and v0.1.0 did not deprecate it for removal."),
+                changed.detail().stream().map(line -> line.substring(0, line.indexOf(" Put it back"))).sorted()
+                        .toList());
+
+        CheckResult same = result(PluginValidator.validate(released(dir.resolve("b"), GOOD_POM,
+                List.of(GOOD_API, before), before)), Check.REMOVALS);
+        assertEquals(Status.PASS, same.status(), same::toString);
+    }
+
+    /** The JDK is in no entry of the classpath, and a member its types still declare is there for a bot. */
+    @Test
+    void a_deleted_override_the_jdk_still_provides_is_not_gone(@TempDir Path dir) throws IOException {
+        String stamp = """
+                package p;
+                public abstract class Stamp extends java.util.Date {
+                    @Override public int compareTo(java.util.Date other) { return 0; }
+                    @Override public String toString() { return ""; }
+                }
+                """;
+        String names = """
+                package p;
+                public abstract class Names implements java.util.Comparator<String> {
+                    @Override public int hashCode() { return 1; }
+                    @Override public java.util.Comparator<String> reversed() { return this; }
+                }
+                """;
+        String bareStamp = "package p;\npublic abstract class Stamp extends java.util.Date { }\n";
+        String bareNames = "package p;\npublic abstract class Names implements java.util.Comparator<String> { }\n";
+        CheckResult inherited = result(PluginValidator.validate(released(dir.resolve("a"), GOOD_POM,
+                List.of(lastApi("@Override public String toString() { return \"\"; }"), stamp, names),
+                bareStamp, bareNames)), Check.REMOVALS);
+        assertEquals(Status.PASS, inherited.status(), inherited::toString);
+
+        // Neither is left: an interface's static method is nobody's to inherit, and Object's clone() is protected.
+        String own = """
+                package p;
+                public abstract class Names implements java.util.Comparator<String> {
+                    public static java.util.Comparator<String> naturalOrder() { return null; }
+                    @Override public Object clone() { return this; }
+                }
+                """;
+        CheckResult gone = result(PluginValidator.validate(released(dir.resolve("b"), GOOD_POM,
+                List.of(GOOD_API, own), bareNames)), Check.REMOVALS);
+        assertEquals(Status.FAIL, gone.status(), gone::toString);
+        assertEquals(2, gone.detail().size(), gone::toString);
+        assertTrue(gone.detail().stream().anyMatch(line -> line.startsWith("p.Names#naturalOrder() is gone")),
+                gone::toString);
+        assertTrue(gone.detail().stream().anyMatch(line -> line.startsWith("p.Names#clone() is gone")),
+                gone::toString);
+    }
+
+    /** Each release has its own plugin package: this one's says nothing of what the last one offered. */
+    @Test
+    void a_plugin_class_moved_into_the_apis_package_hides_no_removal(@TempDir Path dir) throws IOException {
+        PluginSubject before = released(dir.resolve("a"), GOOD_POM,
+                List.of(lastApi("public static String gone(String who) { return who; }")));
+        PluginSubject moved = subject(dir.resolve("b"), GOOD_POM).after(before.last());
+        CheckResult removals = result(PluginValidator.validate(moved), Check.REMOVALS);
+        assertEquals(Status.FAIL, removals.status(), removals::toString);
+        assertEquals(1, removals.detail().size(), removals::toString);
+        assertTrue(removals.detail().getFirst().startsWith("p.Api is gone"), removals::toString);
+    }
+
     // ------------------------------------------------------------------------------------------------
     // the library's moves
     // ------------------------------------------------------------------------------------------------
@@ -726,6 +819,42 @@ class PluginValidatorTest {
         CheckResult ruled = result(PluginValidator.validate(pinning(dir.resolve("b"), GOOD_POM,
                 List.of(LIBRARY_THEN), LIBRARY_MOVED, rules)), Check.LIBRARY_REMOVALS);
         assertEquals(Status.PASS, ruled.status(), ruled::toString);
+    }
+
+    /** What the check says to write is what it takes: each line's rule, given a body, passes it. */
+    @Test
+    void the_rules_it_advises_satisfy_it(@TempDir Path dir) throws IOException {
+        String then = LIBRARY_THEN.replace("public final class Greeting {", """
+                public final class Greeting {
+                    public static final String NAME = "n";
+                    public String tone = "";
+                    public Greeting(int times) { }
+                    public Greeting() { }
+                    public String said(String who) { return who; }
+                """);
+        String now = LIBRARY_THEN.replace("public final class Greeting {", """
+                public final class Greeting {
+                    public Greeting() { }
+                    public static String said(String who) { return who; }
+                """);
+        CheckResult bare = result(PluginValidator.validate(pinning(dir.resolve("a"), GOOD_POM, List.of(then), now)),
+                Check.LIBRARY_REMOVALS);
+        assertEquals(Status.FAIL, bare.status(), bare::toString);
+        assertEquals(4, bare.detail().size(), bare::toString);
+        assertTrue(bare.detail().stream().anyMatch(line -> line.startsWith("g.Greeting#said(String) was made static"
+                + " in g:greeter since v0.1.0")), bare::toString);
+
+        StringBuilder rules = new StringBuilder("package p.plugin;\nimport com.botmaker.plugin.api.meta.Migrate;\n"
+                + "import g.Greeting;\npublic final class Migrations {\n");
+        for (String line : bare.detail()) {
+            int from = line.indexOf(": write ") + ": write ".length();
+            rules.append(line, from, line.indexOf(" in the plugin, its body")).append(" { return null; }\n");
+        }
+        String written = rules.append("}\n").toString().replace("…", "String");
+        assertTrue(written.contains("String tone(@Migrate.Self Greeting self)"), written);
+        CheckResult ruled = result(PluginValidator.validate(pinning(dir.resolve("b"), GOOD_POM, List.of(then), now,
+                written)), Check.LIBRARY_REMOVALS);
+        assertEquals(Status.PASS, ruled.status(), ruled.detail()::toString);
     }
 
     @Test

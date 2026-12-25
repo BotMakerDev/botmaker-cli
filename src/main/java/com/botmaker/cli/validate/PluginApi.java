@@ -17,6 +17,8 @@ import java.lang.classfile.Signature;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -24,6 +26,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * What one classpath entry of a plugin declares, read by ClassGraph from its class files and never loaded
@@ -80,6 +84,10 @@ final class PluginApi {
             return (flags & (AccessFlag.PUBLIC.mask() | AccessFlag.PROTECTED.mask())) != 0;
         }
 
+        boolean isPublic() {
+            return (flags & AccessFlag.PUBLIC.mask()) != 0;
+        }
+
         boolean isStatic() {
             return (flags & AccessFlag.STATIC.mask()) != 0;
         }
@@ -123,6 +131,40 @@ final class PluginApi {
 
     Optional<Type> type(String name) {
         return Optional.ofNullable(types.get(name));
+    }
+
+    /**
+     * A type of the running JDK by its binary name, with its methods and fields: found by the platform class loader,
+     * which knows nothing of the plugin, and never initialised. Empty when the JDK has none.
+     */
+    static Optional<Type> platform(String name) {
+        Class<?> found;
+        try {
+            found = Class.forName(name, false, ClassLoader.getPlatformClassLoader());
+        } catch (ClassNotFoundException e) {
+            return Optional.empty();
+        }
+        List<Element> members = new ArrayList<>();
+        for (Method method : found.getDeclaredMethods()) {
+            if (method.isSynthetic()) continue;
+            List<ClassDesc> params = Stream.of(method.getParameterTypes()).map(PluginApi::described).toList();
+            members.add(new Element(Migrate.Kind.METHOD, name, method.getName(),
+                    params.stream().map(ClassDesc::descriptorString).collect(Collectors.joining("", "(", ")")),
+                    params.stream().map(PluginApi::simple).toList(), params.stream().map(PluginApi::canonical).toList(),
+                    false, false, method.getModifiers(), method.getReturnType().descriptorString()));
+        }
+        for (Field field : found.getDeclaredFields()) {
+            if (field.isSynthetic()) continue;
+            members.add(new Element(Migrate.Kind.FIELD, name, field.getName(), "", List.of(), List.of(), false, false,
+                    field.getModifiers(), field.getType().descriptorString()));
+        }
+        return Optional.of(new Type(name, found.getDeclaringClass() == null ? null : found.getDeclaringClass().getName(),
+                found.getModifiers(), found.getSuperclass() == null ? null : found.getSuperclass().getName(),
+                Stream.of(found.getInterfaces()).map(Class::getName).toList(), false, false, List.copyOf(members)));
+    }
+
+    private static ClassDesc described(Class<?> type) {
+        return ClassDesc.ofDescriptor(type.descriptorString());
     }
 
     /**
