@@ -5,7 +5,9 @@ package com.botmaker.cli.reports;
 
 import com.botmaker.runlog.IssueComment;
 import com.botmaker.runlog.ReportTarget;
+import com.botmaker.runlog.RunFacts;
 import com.botmaker.runlog.RunLogs;
+import com.botmaker.runlog.Scrubber;
 import com.botmaker.runlog.api.Dimension;
 import com.botmaker.runlog.api.Level;
 import com.botmaker.runlog.api.Occurrence;
@@ -24,10 +26,15 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
@@ -46,6 +53,8 @@ public final class IssueReports {
     private static final int PAGE = 100;
     /** 100 pages of 100: a repository with more issues than that is read in its first ten thousand. */
     private static final int MOST_PAGES = 100;
+    /** The dimension of an issue's occurrences that is the bot's class and line, as its fingerprint begins. */
+    private static final String BOT_LINE = "botLine";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private final GitHubGet github;
@@ -199,7 +208,39 @@ public final class IssueReports {
                 }
             }
         }
-        return new Reports(target.toString(), report, issues, notes);
+        Map<String, String> names = names(issues.keySet());
+        Map<String, List<Reports.Issue>> grouped = new LinkedHashMap<>();
+        issues.forEach((f, all) -> grouped.computeIfAbsent(names.getOrDefault(f, f), k -> new ArrayList<>())
+                .addAll(all));
+        grouped.values().forEach(all -> all.sort(Comparator.comparingInt(Reports.Issue::number)));
+        List<Occurrence> occurrences = report.occurrences().stream()
+                .map(o -> names.containsKey(o.fingerprint()) ? renamed(o, names.get(o.fingerprint())) : o).toList();
+        return new Reports(target.toString(), new Report(report.dimensions(), occurrences), grouped, notes);
+    }
+
+    /**
+     * Each of {@code fingerprints} whose report left its user's name out ({@code com.<user>.mybot.Collect:3|…}), to
+     * the same problem as another user reported it: the only one that has any one name there. A problem of no bot line
+     * is never one of them, since its fingerprint holds a plugin's values, where a name tells two problems apart.
+     */
+    private static Map<String, String> names(Set<String> fingerprints) {
+        Map<String, String> names = new HashMap<>();
+        for (String f : fingerprints) {
+            // Anyone can write an issue: a fingerprint may lack its parts, or repeat the name to make a match slow.
+            if (!f.contains(Scrubber.USER) || !f.contains("|") || f.startsWith(RunFacts.UNKNOWN + "|")) continue;
+            Pattern any = Pattern.compile(Arrays.stream(f.split(Pattern.quote(Scrubber.USER), -1)).map(Pattern::quote)
+                    .collect(Collectors.joining("[\\p{L}\\p{N}_]++")));
+            List<String> same = fingerprints.stream().filter(any.asMatchPredicate()).toList();
+            if (same.size() == 1) names.put(f, same.getFirst());
+        }
+        return names;
+    }
+
+    /** {@code o} as an occurrence of {@code fingerprint}, its bot line the one that names. */
+    private static Occurrence renamed(Occurrence o, String fingerprint) {
+        Map<String, String> values = new HashMap<>(o.values());
+        values.computeIfPresent(BOT_LINE, (k, v) -> fingerprint.substring(0, fingerprint.indexOf('|')));
+        return new Occurrence(o.time(), o.level(), fingerprint, o.count(), values);
     }
 
     private static int number(Path file) {

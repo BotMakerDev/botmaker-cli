@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- `botmaker reports` counts a problem once when an author whose name is in the bot's package reported it too. It counted
+  apart from the same problem reported by others.
 - Files BotMaker shares with the user or another program (Claude's and Codex's settings, a plugin's sources in
   `plugin fix`) are replaced whole, so an interrupted write leaves the old file. Codex's `config.toml` keeps the comment
   above the table after BotMaker's.

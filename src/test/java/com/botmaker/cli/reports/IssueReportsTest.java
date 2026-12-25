@@ -20,12 +20,15 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** A bot's issues read once, cached, refreshed by what changed, rebuilt when the cache is gone. */
@@ -168,6 +171,67 @@ class IssueReportsTest {
         for (int n = 1; n <= 250; n++) github.updated.put(n, "2026-11-02T10:00:00Z");
         github.asked = 1;   // nothing moves
         assertEquals(250, new IssueReports(github, cache).read(BOT).issues().get(PROBLEM.fingerprint()).size());
+    }
+
+    private static Problem in(String botClass) {
+        return new Problem(botClass + ":3|x.Screens.goTo|warn", Level.WARN, botClass, 3, "x.Screens", "goTo", "Home",
+                "stuck", 2, 0, 0, List.of(), 0);
+    }
+
+    /** One issue per problem, each scrubbed for {@code user}. */
+    private static FakeGitHub reported(Map<Problem, String> userOf) {
+        ArrayNode list = JSON.createArrayNode();
+        userOf.forEach((p, user) -> list.addObject().put("number", list.size()).put("state", "open").put("title", "t")
+                .put("body", IssueText.body(p, facts("v1"), Scrubber.of(null, user, List.of()))).put("comments", 0)
+                .put("created_at", "2026-11-01T10:00:00Z").put("updated_at", "2026-11-02T10:00:00Z"));
+        FakeGitHub github = new FakeGitHub();
+        github.answers.put("repos/author/bot/issues?", list.toString());
+        return github;
+    }
+
+    @Test
+    void theAuthorsOwnReportCountsWithTheOthersOfItsProblem() {
+        Map<Problem, String> userOf = new LinkedHashMap<>();
+        userOf.put(in("com.ben.mybot.Collect"), "ben");
+        userOf.put(new Problem(in("com.ben.mybot.Collect").fingerprint(), Level.WARN, "com.ben.mybot.Collect", 3,
+                "x.Screens", "goTo", "Shop", "stuck", 5, 0, 0, List.of(), 0), "ann");
+        Reports reports = new IssueReports(reported(userOf), cache).read(BOT);
+
+        String fingerprint = "com.ben.mybot.Collect:3|x.Screens.goTo|warn";
+        assertEquals(List.of(1, 2), reports.issues().get(fingerprint).stream().map(Reports.Issue::number).toList());
+        assertEquals(1, reports.issues().size());
+        assertTrue(reports.report().occurrences().stream().allMatch(o -> o.fingerprint().equals(fingerprint)
+                && o.value("botLine").equals("com.ben.mybot.Collect:3")), reports.report().occurrences().toString());
+    }
+
+    @Test
+    void aNameThatCouldBeTwoIsLeftAsItIs() {
+        Map<Problem, String> userOf = new LinkedHashMap<>();
+        userOf.put(in("com.ben.mybot.Collect"), "ben");
+        userOf.put(in("com.ann.mybot.Collect"), "eve");
+        userOf.put(in("com.joe.mybot.Collect"), "eve");
+        assertEquals(3, new IssueReports(reported(userOf), cache).read(BOT).issues().size());
+    }
+
+    @Test
+    void aProblemOfNoBotLineIsNeverTakenForAnother() {
+        Map<Problem, String> userOf = new LinkedHashMap<>();
+        for (String who : List.of("ben", "ann")) {
+            userOf.put(new Problem("unknown|x.Map.said|warn|{to=" + who + "}", Level.WARN, RunFacts.UNKNOWN, -1, "x.Map",
+                    "said", RunFacts.UNKNOWN, "stuck", 1, 0, 0, List.of(), 0), "ben");
+        }
+        assertEquals(2, new IssueReports(reported(userOf), cache).read(BOT).issues().size());
+    }
+
+    @Test
+    void aFingerprintOfAnyShapeStillReads() {
+        Map<Problem, String> userOf = new LinkedHashMap<>();
+        for (String f : List.of("a <user>", "a b", "<user>".repeat(40) + "x|", "b".repeat(5_000))) {
+            userOf.put(new Problem(f, Level.WARN, "a.B", 3, "x.Map", "said", RunFacts.UNKNOWN, "stuck", 1, 0, 0,
+                    List.of(), 0), "ben");
+        }
+        assertEquals(4, assertTimeoutPreemptively(Duration.ofSeconds(20),
+                () -> new IssueReports(reported(userOf), cache).read(BOT)).issues().size());
     }
 
     @Test
