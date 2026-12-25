@@ -4,9 +4,7 @@
 package com.botmaker.cli;
 
 import com.botmaker.cli.catalog.Catalog;
-import com.botmaker.cli.catalog.GitHubFacts;
 import com.botmaker.cli.catalog.Rank;
-import com.botmaker.cli.publish.CatalogPr;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.ParentCommand;
 
@@ -29,11 +27,8 @@ final class PluginListCommand implements Callable<Integer> {
     @Override
     public Integer call() {
         Console console = parent.main().console();
-        Optional<Catalog> catalog = CatalogPr.Reader.of(GitHubFacts.anonymousOrToken()).catalog();
-        if (catalog.isEmpty()) {
-            console.error("could not read " + Catalog.FILE + " from " + CatalogPr.REPO + ".");
-            return 1;
-        }
+        Optional<Catalog> catalog = PublishCommands.index(console);
+        if (catalog.isEmpty()) return 1;
         for (Catalog.Plugin plugin : catalog.get().plugins()) {
             console.out(String.join("  ", Objects.requireNonNullElse(plugin.rank(), Rank.COMMUNITY).displayName(),
                     plugin.repo(), plugin.pickable().isEmpty() ? plugin.coordinate() + " (every release pulled)"

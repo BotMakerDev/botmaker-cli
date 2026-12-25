@@ -42,11 +42,19 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private final String token;
+    /** Where raw files are read, with no slash at its end. */
+    private final String rawRoot;
     private final Map<String, Optional<Repo>> repos = new HashMap<>();
     private final Map<String, Optional<Release>> releases = new HashMap<>();
 
     private GitHubFacts(String token) {
+        this(token, "https://raw.githubusercontent.com");
+    }
+
+    /** Raw files read from {@code rawRoot}: a test's own server. */
+    GitHubFacts(String token, String rawRoot) {
         this.token = token == null || token.isBlank() ? null : token.trim();
+        this.rawRoot = rawRoot;
     }
 
     /** With {@code GH_TOKEN} when it is set. */
@@ -191,20 +199,30 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
         try {
             return PluginModules.find(module -> module.isEmpty()
                     ? pom(repo, ref) : raw(repo, ref, module + "/pom.xml"));
-        } catch (IOException unreadable) {
+        } catch (IOException unparsed) {
+            // A pom that does not parse, the same at every ask. One GitHub did not serve is unchecked, and goes on.
             return Optional.empty();
         }
     }
 
-    /** One file of {@code repo} at {@code ref}, at most 2 MB; empty when it is absent or GitHub did not answer. */
+    /**
+     * One file of {@code repo} at {@code ref}; empty when it is absent, or over 2 MB: that is its author's doing, and
+     * thrown it would stop the index for every other entry.
+     *
+     * @throws UncheckedIOException when GitHub did not answer, so that no caller takes that for "no such file"
+     */
     public Optional<String> raw(String repo, String ref, String path) {
+        String url = rawRoot + "/" + repo + "/" + encode(ref) + "/" + path;
         try {
-            HttpResponse<byte[]> response = get("https://raw.githubusercontent.com/" + repo + "/" + encode(ref)
-                    + "/" + path, Duration.ofSeconds(30), false);
-            if (response.statusCode() != 200 || response.body().length > MAX_POM_BYTES) return Optional.empty();
+            HttpResponse<byte[]> response = get(url, Duration.ofSeconds(30), false);
+            if (response.statusCode() == 404) return Optional.empty();
+            if (response.statusCode() != 200) {
+                throw new IOException("GitHub answered " + response.statusCode() + " for " + url);
+            }
+            if (response.body().length > MAX_POM_BYTES) return Optional.empty();
             return Optional.of(new String(response.body(), StandardCharsets.UTF_8));
         } catch (IOException e) {
-            return Optional.empty();
+            throw new UncheckedIOException(e);
         }
     }
 

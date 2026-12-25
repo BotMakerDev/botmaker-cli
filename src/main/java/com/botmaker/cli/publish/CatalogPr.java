@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 /**
@@ -45,10 +46,14 @@ public final class CatalogPr {
 
     private CatalogPr() {}
 
-    /** What the catalog holds now, read from its {@code main}. An interface so a test answers instead of GitHub. */
+    /**
+     * What the catalog holds now, read from its {@code main}. An interface so a test answers instead of GitHub. When
+     * GitHub does not answer, a read of one file throws {@link UncheckedIOException}: an entry taken for unlisted
+     * would be published anew over its approved releases.
+     */
     public interface Reader {
 
-        /** The entry at {@code path}, or empty when there is none (or GitHub did not answer). */
+        /** The entry at {@code path}, or empty when there is none, or none this version can read. */
         Optional<Entry> listed(EntryPath path);
 
         /** {@code catalog.json}, or empty. */
@@ -64,7 +69,7 @@ public final class CatalogPr {
             return Optional.empty();
         }
 
-        /** The advisory {@code id}, or empty when there is none (or GitHub did not answer). */
+        /** The advisory {@code id}, or empty when there is none. */
         default Optional<Advisory> advisory(String id) {
             return Optional.empty();
         }
@@ -322,8 +327,7 @@ public final class CatalogPr {
                                              String command, EntryFacts facts, Reader catalog, Opener host,
                                              Listener listener) throws Refusal {
         String login = account.login();
-        Entry held = catalog.listed(path).orElseThrow(() -> new Refusal(path.key() + " is not listed in the catalog ("
-                + path.path() + "), or GitHub did not answer."));
+        Entry held = held(path, catalog);
         String newest = held.newest().tag();
         try {
             if (EntryGate.isAnotherRepository(held, facts)) throw new Refusal(EntryGate.anotherRepository(held));
@@ -359,8 +363,7 @@ public final class CatalogPr {
     public static Optional<String> yank(EntryPath path, String tag, Optional<String> reason, Instant now,
                                         PublishHost.Account account, String command, EntryFacts facts, Reader catalog,
                                         Opener host, Listener listener) throws Refusal {
-        Entry held = catalog.listed(path).orElseThrow(() -> new Refusal(path.key() + " is not listed in the catalog ("
-                + path.path() + "), or GitHub did not answer."));
+        Entry held = held(path, catalog);
         String wanted = tag.strip();
         ApprovedRelease release = held.release(wanted).orElseThrow(() -> new Refusal(path.key()
                 + " lists no release " + wanted + "; it lists "
@@ -414,9 +417,8 @@ public final class CatalogPr {
                                                 Opener host, Listener listener) throws Refusal {
         requireAdmin(account, catalog);
         String slug = repo.strip();
-        Entry entry = Stream.of(EntryPath.bot(slug), EntryPath.plugin(slug)).map(EntryPath::parse)
-                .flatMap(Optional::stream).map(catalog::listed).flatMap(Optional::stream).findFirst()
-                .orElseThrow(() -> new Refusal(slug + " is not listed in the catalog, or GitHub did not answer."));
+        Entry entry = ofRepo(slug, catalog)
+                .orElseThrow(() -> new Refusal(slug + " is not listed in the catalog."));
         requireApproved(entry, tags);
         List<String> ids = catalog.advisoryIds().orElseThrow(() -> new Refusal("could not list the catalog's"
                 + " advisories to number this one; re-run when GitHub answers."));
@@ -436,8 +438,8 @@ public final class CatalogPr {
                                                   PublishHost.Account account, String command, Reader catalog,
                                                   Opener host, Listener listener) throws Refusal {
         requireAdmin(account, catalog);
-        Advisory held = catalog.advisory(id.strip()).orElseThrow(() -> new Refusal("the catalog holds no advisory "
-                + id.strip() + ", or GitHub did not answer."));
+        Advisory held = answered(() -> catalog.advisory(id.strip())).orElseThrow(() -> new Refusal("the catalog holds"
+                + " no advisory " + id.strip() + "."));
         if (!held.active()) throw new Refusal(held.id() + " is withdrawn: " + held.withdrawn());
         if (reason.isPresent()) {
             String why = reason.get().strip();
@@ -447,10 +449,8 @@ public final class CatalogPr {
             return host.open(Change.advisory(held.withdraw(why), "withdraw " + held.id(), command), account,
                     listener);
         }
-        Entry entry = Stream.of(EntryPath.bot(held.repo()), EntryPath.plugin(held.repo())).map(EntryPath::parse)
-                .flatMap(Optional::stream).map(catalog::listed).flatMap(Optional::stream).findFirst()
-                .orElseThrow(() -> new Refusal(held.repo() + " is not listed in the catalog under that slug, or"
-                        + " GitHub did not answer."));
+        Entry entry = ofRepo(held.repo(), catalog).orElseThrow(() -> new Refusal(held.repo()
+                + " is not listed in the catalog under that slug."));
         List<String> more = tags.stream().map(String::strip).filter(t -> !held.releases().contains(t)).distinct()
                 .toList();
         if (more.isEmpty()) throw new Refusal(held.id() + " already names " + String.join(", ", tags) + ".");
@@ -458,8 +458,29 @@ public final class CatalogPr {
         return host.open(Change.advisory(held.extend(more), "extend " + held.id(), command), account, listener);
     }
 
+    /** The entry the catalog holds at {@code path}. */
+    private static Entry held(EntryPath path, Reader catalog) throws Refusal {
+        return answered(() -> catalog.listed(path)).orElseThrow(() -> new Refusal(path.key()
+                + " is not listed in the catalog (" + path.path() + ")."));
+    }
+
+    /** The bot or plugin entry of the repository {@code slug}. */
+    private static Optional<Entry> ofRepo(String slug, Reader catalog) throws Refusal {
+        return answered(() -> Stream.of(EntryPath.bot(slug), EntryPath.plugin(slug)).map(EntryPath::parse)
+                .flatMap(Optional::stream).map(catalog::listed).flatMap(Optional::stream).findFirst());
+    }
+
+    /** What {@code read} finds in the catalog; a refusal when GitHub does not answer. */
+    private static <T> T answered(Supplier<T> read) throws Refusal {
+        try {
+            return read.get();
+        } catch (UncheckedIOException e) {
+            throw new Refusal("could not reach GitHub to read the catalog: " + e.getCause().getMessage());
+        }
+    }
+
     private static void requireAdmin(PublishHost.Account account, Reader catalog) throws Refusal {
-        if (!admin(account, catalog)) {
+        if (!answered(() -> admin(account, catalog))) {
             throw new Refusal("only an admin files or changes an advisory, and " + account.login() + " is not one"
                     + " in the catalog's publishers.json.");
         }
@@ -483,7 +504,8 @@ public final class CatalogPr {
 
     /**
      * Whether {@code account} is an admin in the catalog's {@code publishers.json}, by its account id as the catalog's
-     * check reads it. Unreadable is no: the exception is lost, never granted.
+     * check reads it. A file that does not parse names nobody; one GitHub did not serve throws, as every read of
+     * {@link Reader} does, so an admin is never told that they are none.
      */
     public static boolean admin(PublishHost.Account account, Reader catalog) {
         return account.id() > 0 && catalog.publishers().map(p -> p.isAdmin(account.id())).orElse(false);

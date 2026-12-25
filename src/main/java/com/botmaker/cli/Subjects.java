@@ -366,7 +366,8 @@ public final class Subjects {
     /**
      * The plugin engine's model of a working copy ({@code plugin check}), compiled from {@code given} (the root when the
      * plugin is one of its modules, so the sibling library resolves to its {@code target/classes}). The library is the
-     * dependency the plugin's artifactId names without {@value NameCheck#SUFFIX}, the naming standard's pair.
+     * dependency the plugin's artifactId names without {@value NameCheck#SUFFIX}, the naming standard's pair. A pom whose
+     * {@value #LIBRARY} is {@value #NO_LIBRARY} says it has none; one found all the same is compared.
      */
     public PluginModel model(Path given) throws IOException {
         Path dir = PluginModules.local(given);
@@ -377,10 +378,13 @@ public final class Subjects {
         }
         Poms.Dependency self = Poms.coordinate(pom);
         String artifactId = self.artifactId();
-        String libraryId = libraryId(artifactId).orElseThrow(() -> new IOException("'" + artifactId
-                + "' does not end in " + NameCheck.SUFFIX + ": the engine finds a plugin's library by the naming"
-                + " standard, a library <name> and its plugin <name>-plugin"));
-        String libraryGroup = libraryGroup(pom, libraryId, self.groupId());
+        boolean byDesign = NO_LIBRARY.equals(Poms.properties(pom).getOrDefault(LIBRARY, "").strip());
+        String libraryId = libraryId(artifactId).orElse(null);
+        if (libraryId == null && !byDesign) {
+            throw new IOException("'" + artifactId + "' does not end in " + NameCheck.SUFFIX + ": the engine finds a"
+                    + " plugin's library by the naming standard, a library <name> and its plugin <name>-plugin");
+        }
+        String libraryGroup = libraryId == null ? null : libraryGroup(pom, libraryId, self.groupId());
         // Given the plugin module itself, the build still runs from the aggregator listing it: alone, Maven would read
         // the library from the local repository, a jar older than the sibling's sources.
         Path parent = dir.getParent();
@@ -398,21 +402,28 @@ public final class Subjects {
         List<Path> classpath = entries(dir.resolve("target").resolve(ENGINE_CLASSPATH));
         Path library = null;
         for (Path entry : classpath) {
-            if (isLibrary(entry, libraryGroup, libraryId)) {
+            if (libraryId != null && isLibrary(entry, libraryGroup, libraryId)) {
                 library = entry;
                 break;
             }
         }
         if (library == null) {
             // A plugin of no library of its own (basics-plugin, whose library is the JDK) still has glue to show.
-            return PluginModel.withoutLibrary(dir, classpath, "the plugin depends on no '" + libraryId
-                    + "', its library by the naming standard, so there is no library to compare");
+            String setting = "<" + LIBRARY + ">" + NO_LIBRARY + "</" + LIBRARY + ">";
+            return PluginModel.withoutLibrary(dir, classpath, byDesign
+                    ? "the plugin's pom says it has none, with " + setting + ", so nothing is compared"
+                    : "the plugin depends on no '" + libraryId + "', its library by the naming standard; a plugin"
+                    + " meant to have none says " + setting + " in its pom", byDesign);
         }
         Path found = library;
         return PluginModel.read(dir, library, classpath.stream().filter(e -> !e.equals(found)).toList());
     }
 
     private static final String ENGINE_CLASSPATH = "botmaker-engine-classpath.txt";
+
+    /** The property by which a plugin's pom says it has no library; in a bot's pom, {@code true} makes it a library. */
+    private static final String LIBRARY = "botmaker.library";
+    private static final String NO_LIBRARY = "none";
 
     /**
      * Whether a classpath entry is the artifact {@code groupId:artifactId}: a reactor module's {@code target/classes}

@@ -7,6 +7,7 @@ import com.botmaker.cli.bmk.Central;
 import com.botmaker.cli.project.PluginModules;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -62,9 +63,23 @@ public final class FakeFacts implements EntryFacts, PomFacts.Source {
         return this;
     }
 
+    /** The files GitHub does not answer for, keyed as {@link #poms} is. */
+    private final Set<String> failing = new HashSet<>();
+
+    /** GitHub does not answer for {@code path} of {@code slug} at {@code tag}'s commit, {@code ""} the root pom. */
+    FakeFacts failing(String slug, String tag, String path) {
+        failing.add(slug + "@" + commitOf(tag) + (path.isEmpty() ? "" : "/" + path));
+        return this;
+    }
+
+    private Optional<String> answered(String key) {
+        if (failing.contains(key)) throw new UncheckedIOException(new IOException(key + " answered 500"));
+        return Optional.ofNullable(poms.get(key));
+    }
+
     @Override
     public Optional<String> pom(String repo, String ref) {
-        return Optional.ofNullable(poms.get(repo + "@" + ref));
+        return answered(repo + "@" + ref);
     }
 
     /** Another file of {@code slug} at {@code tag}'s commit, a module's pom ({@code sdk-plugin/pom.xml}). */
@@ -75,7 +90,7 @@ public final class FakeFacts implements EntryFacts, PomFacts.Source {
 
     @Override
     public Optional<String> raw(String repo, String ref, String path) {
-        return Optional.ofNullable(poms.get(repo + "@" + ref + "/" + path));
+        return answered(repo + "@" + ref + "/" + path);
     }
 
     @Override

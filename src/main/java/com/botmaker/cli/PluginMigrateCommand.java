@@ -4,6 +4,7 @@
 package com.botmaker.cli;
 
 import com.botmaker.cli.migrate.MigrationEdits;
+import com.botmaker.cli.project.PluginModules;
 import com.botmaker.cli.validate.Owed;
 import com.botmaker.cli.validate.PluginSubject;
 import picocli.CommandLine.Command;
@@ -16,6 +17,8 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * {@code botmaker plugin migrate} (2026-12-16) — what the plugin owes the bots built on it, and, on a terminal, each open
@@ -45,6 +48,23 @@ final class PluginMigrateCommand implements Callable<Integer> {
 
     /** Whether a restore was kept. */
     private boolean restored;
+
+    /** Asks one question and gives the line typed, {@code null} at its end. */
+    private final UnaryOperator<String> terminal;
+
+    /** Whether the project in a folder compiles. */
+    private final Predicate<Path> compiles;
+
+    PluginMigrateCommand() {
+        this.terminal = question -> System.console().readLine("%s", question);
+        this.compiles = this::compilesWithMaven;
+    }
+
+    /** A test's: its answers for the terminal's, its compiler for Maven. */
+    PluginMigrateCommand(UnaryOperator<String> terminal, Predicate<Path> compiles) {
+        this.terminal = terminal;
+        this.compiles = compiles;
+    }
 
     @Override
     public Integer call() throws IOException {
@@ -76,8 +96,9 @@ final class PluginMigrateCommand implements Callable<Integer> {
     }
 
     /** Asks about each open element; exit 1 when one is left. */
-    private int settle(Console console, Path dir, Owed owed) throws IOException {
-        Path root = dir.resolve("src/main/java");
+    int settle(Console console, Path dir, Owed owed) throws IOException {
+        // The plugin's own module, as the subject was read; the build stays the given folder's, its library with it.
+        Path root = PluginModules.local(dir).resolve("src/main/java");
         int left = 0;
         for (Owed.Item item : owed.items()) {
             if (!item.open()) continue;
@@ -127,7 +148,7 @@ final class PluginMigrateCommand implements Callable<Integer> {
                 if (!item.gone()) return false;
                 if (last == null) last = owed.lastSources();
                 console.step("Compiling…");
-                MigrationEdits.Restored done = MigrationEdits.restore(root, item, last, () -> compiles(dir));
+                MigrationEdits.Restored done = MigrationEdits.restore(root, item, last, () -> compiles.test(dir));
                 if (done.kept()) {
                     restored = true;
                     console.out("  Put back deprecated in " + dir.relativize(done.file()) + ".");
@@ -142,7 +163,7 @@ final class PluginMigrateCommand implements Callable<Integer> {
         }
     }
 
-    private boolean compiles(Path dir) {
+    private boolean compilesWithMaven(Path dir) {
         try {
             return parent.main().mvn().run(dir, "-q", "-DskipTests", "compile").ok();
         } catch (IOException e) {
@@ -151,13 +172,13 @@ final class PluginMigrateCommand implements Callable<Integer> {
     }
 
     /** A line typed on the terminal, stripped; empty at its end. */
-    private static String line(String question) {
-        String line = System.console().readLine("%s", question);
+    private String line(String question) {
+        String line = terminal.apply(question);
         return line == null ? "" : line.strip();
     }
 
     /** The first letter typed, in lower case; empty for none. */
-    private static String choice(String question) {
+    private String choice(String question) {
         String line = line(question);
         return line.isEmpty() ? "" : line.substring(0, 1).toLowerCase(Locale.ROOT);
     }

@@ -101,7 +101,7 @@ class PluginModelTest {
         List<String> text = PluginEngine.text(result);
         assertEquals(GapKind.UNSHAPED_FACTORY.displayName() + " (1)", text.getFirst());
         assertTrue(text.getLast().startsWith("1 gap(s), 2 stale dismissal(s)."), text::toString);
-        String json = PluginCheckCommand.json(result);
+        String json = PluginCheckCommand.json(result, "");
         assertTrue(json.contains("\"kind\":\"" + GapKind.UNSHAPED_FACTORY.id() + "\""), json);
         assertTrue(json.contains("\"line\":1"), json);
     }
@@ -659,7 +659,7 @@ class PluginModelTest {
             List<Path> classpath = new ArrayList<>(base());
             classpath.add(TOOLKIT);
             classpath.add(library);
-            return PluginModel.withoutLibrary(module, classpath, why);
+            return PluginModel.withoutLibrary(module, classpath, why, false);
         }
     }
 

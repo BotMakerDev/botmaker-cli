@@ -76,17 +76,34 @@ public final class PluginEngine {
         return CheckFile.read(PluginModules.local(dir)).apply(models.model(dir));
     }
 
+    /**
+     * A check's facts and what it says of them.
+     *
+     * @param noLibrary why no library was compared, empty when one was
+     */
+    record Checked(CheckFile.Result result, String noLibrary, Answer answer) {
+    }
+
     /** {@link #result} as {@code plugin check} prints it. */
     public Answer check(Path dir) throws IOException {
+        return checked(dir).answer();
+    }
+
+    /** {@link #check} with the facts beside, for {@code plugin check --json}. */
+    Checked checked(Path dir) throws IOException {
         PluginModel model = models.model(dir);
         CheckFile.Result result = CheckFile.read(PluginModules.local(dir)).apply(model);
+        boolean compared = model.noLibrary().isEmpty();
         List<String> lines = new ArrayList<>();
-        if (!model.noLibrary().isEmpty()) {
+        if (!compared) {
             lines.add("No library to compare: " + model.noLibrary() + ".");
         }
-        lines.addAll(text(result));
-        // No library is never clean: a misspelled or dropped library dependency must not pass as a plugin with no gap.
-        return new Answer(lines, result.clean() && model.noLibrary().isEmpty());
+        // "No gap." would be said of a library nobody read.
+        if (compared || !result.clean()) lines.addAll(text(result));
+        // No library is clean only when the pom says so: a misspelled or dropped library dependency must not pass as a
+        // plugin with no gap.
+        return new Checked(result, model.noLibrary(),
+                new Answer(lines, result.clean() && (compared || model.byDesign())));
     }
 
     /**

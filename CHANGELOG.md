@@ -15,6 +15,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A new entry, or a move, that takes a name another entry had formerly, or holds for another repository, is refused,
   unless an admin opens it.
 - A cli from before this version does not read an entry that carries the ids.
+- `plugin check` fails when the plugin's library is not among its dependencies, and says so (`noLibrary` in `--json`). A
+  plugin meant to have no library says `<botmaker.library>none</botmaker.library>` in its pom; it passes, and the answer
+  says nothing is compared.
+
+### Fixed
+
+- **A file GitHub did not serve is no longer taken for a missing one.** The catalog's index keeps a bot's row when a pom
+  could not be read, and a publish stops with "could not reach GitHub" instead of treating a listed entry as a new one.
+  `unpublish`, `yank` and the advisory commands say the same instead of "not listed, or GitHub did not answer".
+- `plugin migrate`, run from a repository whose plugin is one of its modules, writes, drops and restores in that module.
+  It looked for the sources beside the repository's own pom and found none.
 
 ## [0.17.2] — 2026-12-23
 

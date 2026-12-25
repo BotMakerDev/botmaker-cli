@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,6 +15,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The index following GitHub's renames and transfers (spec 2026-11-21 § 3). */
@@ -165,6 +167,42 @@ class IndexCommandTest {
         assertEquals(List.of("somedev/thing"), listed());
         assertEquals(1, said.size(), said.toString());
         assertTrue(said.getFirst().contains("\"repositoryId\""), said.toString());
+    }
+
+    /** A pom GitHub did not serve never takes a bot out of the index: the run stops, or the bot keeps its row. */
+    @Test
+    void aPomGitHubDidNotServeUnlistsNoBot() throws IOException {
+        FakeFacts facts = thingAndItsBot();
+        IndexCommand.write(dir, facts, "2026-12-25T10:00:00Z");
+        String before = Files.readString(dir.resolve(Catalog.FILE));
+        assertEquals(List.of("somedev/firestone"), Catalog.read(dir.resolve(Catalog.FILE)).orElseThrow().bots()
+                .stream().map(Catalog.Bot::repo).toList());
+
+        FakeFacts noModule = thingAndItsBot().failing("somedev/thing", "v1", "thing-plugin/pom.xml");
+        assertThrows(UncheckedIOException.class, () -> IndexCommand.write(dir, noModule, "2026-12-25T11:00:00Z"));
+        assertEquals(before, Files.readString(dir.resolve(Catalog.FILE)));
+
+        FakeFacts noBot = thingAndItsBot().failing("somedev/firestone", "v1.2.0", "");
+        assertFalse(IndexCommand.write(dir, noBot, "2026-12-25T12:00:00Z"), "its previous facts stand");
+        assertEquals(before, Files.readString(dir.resolve(Catalog.FILE)));
+    }
+
+    /** A plugin that is a module of its repository, and a bot whose one plugin it is. */
+    private FakeFacts thingAndItsBot() throws IOException {
+        entry(THING);
+        Files.createDirectories(dir.resolve("bots"));
+        Files.writeString(dir.resolve(EntryPath.bot("somedev/firestone")),
+                FakeFacts.botJson("somedev/firestone", "v1.2.0"));
+        return new FakeFacts().repo("somedev/thing", 2, "A thing.", null).release("somedev/thing", "v1", "somedev")
+                .repo("somedev/firestone", 2, "Idle runs.", null).release("somedev/firestone", "v1.2.0", "somedev")
+                .pom("somedev/thing", "v1", "<project><artifactId>thing-repo</artifactId><modules>"
+                        + "<module>thing-plugin</module></modules></project>")
+                .file("somedev/thing", "v1", "thing-plugin/pom.xml", "<project><artifactId>thing-plugin</artifactId>"
+                        + "<name>Thing</name><properties><botmaker.plugin>a.Thing</botmaker.plugin></properties>"
+                        + "</project>")
+                .pom("somedev/firestone", "v1.2.0", "<project><dependencies><dependency>"
+                        + "<groupId>com.github.somedev.thing</groupId><artifactId>thing-plugin</artifactId>"
+                        + "<version>v1.0.0</version></dependency></dependencies></project>");
     }
 
     private List<String> listed() throws IOException {

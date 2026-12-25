@@ -9,6 +9,7 @@ import com.botmaker.cli.validate.PluginValidator;
 import com.botmaker.plugin.host.PluginPoms;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -28,7 +29,10 @@ import java.util.Optional;
  */
 public final class PomFacts {
 
-    /** A pom at a ref (a release's pinned commit), fetched as text; empty when there is none. */
+    /**
+     * A pom at a ref (a release's pinned commit), fetched as text; empty when there is none. One that could not be
+     * asked for throws {@link UncheckedIOException}.
+     */
     @FunctionalInterface
     public interface Source {
         Optional<String> pom(String repo, String ref);
@@ -57,9 +61,9 @@ public final class PomFacts {
         Map<String, Map<String, List<Platform>>> platforms = new HashMap<>();
         for (Entry entry : entries) {
             for (ApprovedRelease release : entry.releases()) {
-                Optional<String> text = poms.pom(entry.repo(), release.commit());
-                if (text.isEmpty()) continue;
                 try {
+                    Optional<String> text = poms.pom(entry.repo(), release.commit());
+                    if (text.isEmpty()) continue;
                     Path pom = Files.createTempFile("catalog-pom", ".xml");
                     try {
                         Files.writeString(pom, text.get());
@@ -83,6 +87,9 @@ public final class PomFacts {
                 } catch (IOException e) {
                     System.err.println("no facts for " + EntryPath.of(entry) + ": its pom at " + release.tag()
                             + " does not parse");
+                } catch (UncheckedIOException e) {
+                    System.err.println("no facts for " + EntryPath.of(entry) + ": its pom at " + release.tag()
+                            + " could not be fetched: " + e.getCause().getMessage());
                 }
             }
         }

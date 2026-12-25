@@ -3,6 +3,7 @@
 
 package com.botmaker.cli;
 
+import com.botmaker.cli.catalog.Catalog;
 import com.botmaker.cli.catalog.EntryPath;
 import com.botmaker.cli.catalog.GitHubFacts;
 import com.botmaker.cli.publish.CatalogPr;
@@ -18,6 +19,7 @@ import com.botmaker.cli.publish.StepRunner;
 import com.botmaker.cli.validate.CheckResult;
 import picocli.CommandLine;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -38,6 +40,19 @@ final class PublishCommands {
             return Level.of(value.strip()).orElseThrow(() -> new CommandLine.TypeConversionException(
                     "'" + value + "' is not patch, minor or major"));
         }
+    }
+
+    /** {@code catalog.json} as {@code bot list} and {@code plugin list} read it; empty, and why printed, when unread. */
+    static Optional<Catalog> index(Console console) {
+        String why = "";
+        try {
+            Optional<Catalog> catalog = CatalogPr.Reader.of(GitHubFacts.anonymousOrToken()).catalog();
+            if (catalog.isPresent()) return catalog;
+        } catch (UncheckedIOException e) {
+            why = ": " + e.getCause().getMessage();
+        }
+        console.error("could not read " + Catalog.FILE + " from " + CatalogPr.REPO + why + ".");
+        return Optional.empty();
     }
 
     /** Runs {@code request}; exit code 0 when the pull request is open, the tag is listed already, or a dry run passed. */

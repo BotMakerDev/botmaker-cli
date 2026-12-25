@@ -14,7 +14,10 @@ import com.botmaker.cli.catalog.FakeFacts;
 import com.botmaker.cli.catalog.PluginEntry;
 import com.botmaker.cli.catalog.Publishers;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -170,6 +173,85 @@ class CatalogPrTest {
         Refusal unpublish = assertThrows(Refusal.class, () -> CatalogPr.unpublish(path, Optional.empty(), SOMEDEV,
                 "test", facts, catalog, host, FakeRunner.QUIET));
         assertTrue(unpublish.getMessage().contains("another repository"), unpublish.getMessage());
+    }
+
+    /** GitHub not answering is a refusal that says so, never a stack trace nor "not listed". */
+    @Test
+    void anUnansweredReadIsARefusal() {
+        FakeFacts facts = new FakeFacts();
+        EntryPath path = EntryPath.parse("bots/somedev__firestone.json").orElseThrow();
+        UncheckedIOException down = new UncheckedIOException(new IOException("GitHub answered 500"));
+        CatalogPr.Reader catalog = new CatalogPr.Reader() {
+            @Override
+            public Optional<Entry> listed(EntryPath p) {
+                throw down;
+            }
+
+            @Override
+            public Optional<Catalog> catalog() {
+                throw down;
+            }
+
+            @Override
+            public Optional<Publishers> publishers() {
+                return Optional.of(new Publishers(List.of(new Publishers.Publisher(9, "admin")), List.of()));
+            }
+
+            @Override
+            public Optional<Advisory> advisory(String id) {
+                throw down;
+            }
+        };
+        PublishHost.Account admin = new PublishHost.Account("admin", 9);
+        CatalogPr.Opener host = (change, account, listener) -> Optional.of("opened");
+
+        for (Executable asked : List.<Executable>of(
+                () -> CatalogPr.unpublish(path, Optional.empty(), SOMEDEV, "test", facts, catalog, host,
+                        FakeRunner.QUIET),
+                () -> CatalogPr.yank(path, "v1", Optional.of("Broken."), Instant.parse("2026-12-25T10:00:00Z"),
+                        SOMEDEV, "test", facts, catalog, host, FakeRunner.QUIET),
+                () -> CatalogPr.fileAdvisory("somedev/firestone", List.of("v1"), Advisory.Severity.HIGH, "x",
+                        Optional.empty(), LocalDate.parse("2026-12-25"), admin, "test", catalog, host,
+                        FakeRunner.QUIET),
+                () -> CatalogPr.changeAdvisory("BMA-2026-0001", List.of("v2"), Optional.empty(), admin, "test",
+                        catalog, host, FakeRunner.QUIET))) {
+            Refusal refused = assertThrows(Refusal.class, asked);
+            assertTrue(refused.getMessage().contains("GitHub answered 500"), refused.getMessage());
+        }
+    }
+
+    /** Who is an admin could not be read: an admin's yank says so, never that they are none. */
+    @Test
+    void unreadPublishersAreNotNoAdmin() {
+        Entry held = new BotEntry("somedev/firestone", List.of(FakeFacts.botRelease("v1")), false);
+        CatalogPr.Reader catalog = new CatalogPr.Reader() {
+            @Override
+            public Optional<Entry> listed(EntryPath path) {
+                return Optional.of(held);
+            }
+
+            @Override
+            public Optional<Catalog> catalog() {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<Publishers> publishers() {
+                throw new UncheckedIOException(new IOException("GitHub answered 500"));
+            }
+        };
+        PublishHost.Account admin = new PublishHost.Account("admin", 9);
+        CatalogPr.Opener host = (change, account, listener) -> Optional.of("opened");
+        for (Executable asked : List.<Executable>of(
+                () -> CatalogPr.yank(EntryPath.parse("bots/somedev__firestone.json").orElseThrow(), "v1",
+                        Optional.of("Broken."), Instant.parse("2026-12-25T10:00:00Z"), admin, "test", new FakeFacts(),
+                        catalog, host, FakeRunner.QUIET),
+                () -> CatalogPr.fileAdvisory("somedev/firestone", List.of("v1"), Advisory.Severity.HIGH, "x",
+                        Optional.empty(), LocalDate.parse("2026-12-25"), admin, "test", catalog, host,
+                        FakeRunner.QUIET))) {
+            Refusal refused = assertThrows(Refusal.class, asked);
+            assertTrue(refused.getMessage().contains("GitHub answered 500"), refused.getMessage());
+        }
     }
 
     @Test

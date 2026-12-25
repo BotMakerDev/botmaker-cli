@@ -29,7 +29,8 @@ import java.util.concurrent.Callable;
                 + " shape, a chain step or type a bot builds that Studio cannot read back, an overload with no"
                 + " reference, a type the palette neither offers nor hides. Dismiss one in"
                 + " src/main/botmaker/check.txt, `<member> <reason>` per line. Exit 1 while a gap or a stale"
-                + " dismissal is left.",
+                + " dismissal is left, or when the plugin's library is not among its dependencies. A plugin meant to"
+                + " have no library says <botmaker.library>none</botmaker.library> in its pom.",
         mixinStandardHelpOptions = true)
 final class PluginCheckCommand implements Callable<Integer> {
 
@@ -49,18 +50,22 @@ final class PluginCheckCommand implements Callable<Integer> {
     public Integer call() throws IOException {
         Console console = parent.main().console();
         Path dir = Path.of(dirArgument != null ? dirArgument : ".").toAbsolutePath().normalize();
-        CheckFile.Result result = new PluginEngine(parent.main().subjects()::model).result(dir);
+        PluginEngine.Checked checked = new PluginEngine(parent.main().subjects()::model).checked(dir);
         if (json) {
-            console.out(json(result));
+            console.out(json(checked.result(), checked.noLibrary()));
         } else {
-            PluginEngine.text(result).forEach(console::out);
+            checked.answer().lines().forEach(console::out);
         }
-        return result.clean() ? 0 : 1;
+        return checked.answer().clean() ? 0 : 1;
     }
 
-    /** {@code {"gaps":[{kind, member, why}], "stale":[{line, member, why}]}}, the gaps in the model's order. */
-    static String json(CheckFile.Result result) throws JsonProcessingException {
+    /**
+     * {@code {"gaps":[{kind, member, why}], "stale":[{line, member, why}]}}, the gaps in the model's order, and
+     * {@code "noLibrary"}, why nothing was compared, when nothing was.
+     */
+    static String json(CheckFile.Result result, String noLibrary) throws JsonProcessingException {
         ObjectNode root = JSON.createObjectNode();
+        if (!noLibrary.isEmpty()) root.put("noLibrary", noLibrary);
         ArrayNode gaps = root.putArray("gaps");
         for (Gap gap : result.gaps()) {
             gaps.addObject().put("kind", gap.kind().id()).put("member", gap.member().toString()).put("why", gap.why());

@@ -25,8 +25,10 @@ import java.util.stream.Stream;
  *
  * @param noLibrary why the plugin has no library to compare (basics-plugin's is the JDK), empty when it has one: its
  *                  glue is still read, and it has no gap
+ * @param byDesign  whether its pom says it has none, so that none found is no mistake
  */
-public record PluginModel(LibraryApi library, Glue glue, Path module, List<String> classpath, String noLibrary) {
+public record PluginModel(LibraryApi library, Glue glue, Path module, List<String> classpath, String noLibrary,
+                          boolean byDesign) {
 
     public PluginModel {
         noLibrary = noLibrary == null ? "" : noLibrary;
@@ -41,14 +43,14 @@ public record PluginModel(LibraryApi library, Glue glue, Path module, List<Strin
     public static PluginModel read(Path pluginModule, Path library, List<Path> classpath) {
         List<String> bound = Stream.concat(Stream.of(library), classpath.stream()).map(Path::toString).toList();
         return new PluginModel(LibraryApi.read(library), Glue.read(sources(pluginModule), bound), pluginModule,
-                bound, "");
+                bound, "", false);
     }
 
     /** Reads {@code pluginModule}'s glue with no library beside it, {@code why} saying so. */
-    public static PluginModel withoutLibrary(Path pluginModule, List<Path> classpath, String why) {
+    public static PluginModel withoutLibrary(Path pluginModule, List<Path> classpath, String why, boolean byDesign) {
         List<String> bound = classpath.stream().map(Path::toString).toList();
         return new PluginModel(new LibraryApi(List.of()), Glue.read(sources(pluginModule), bound), pluginModule,
-                bound, why);
+                bound, why, byDesign);
     }
 
     /** The plugin's sources, {@code src/main/java}, which {@link GlueEdits} writes into. */
