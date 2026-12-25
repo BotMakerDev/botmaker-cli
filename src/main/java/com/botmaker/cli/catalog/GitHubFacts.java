@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.catalog;
 
+import com.botmaker.cli.Sha256;
 import com.botmaker.cli.bmk.Central;
 import com.botmaker.cli.project.PluginModules;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -16,12 +17,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -166,16 +164,11 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
             try (InputStream body = response.body()) {
                 if (response.statusCode() == 404) return Optional.empty();
                 if (response.statusCode() != 200) throw new IOException(url + " answered " + response.statusCode());
-                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                byte[] buffer = new byte[64 * 1024];
-                for (int n; (n = body.read(buffer)) > 0; ) digest.update(buffer, 0, n);
-                return Optional.of(HexFormat.of().formatHex(digest.digest()));
+                return Optional.of(Sha256.of(body));
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted while fetching " + url, e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("no SHA-256 in this JDK", e);
         }
     }
 
@@ -223,15 +216,21 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
     public Fetched<String> file(String repo, String ref, String path) {
         String url = rawRoot + "/" + repo + "/" + encode(ref) + "/" + path;
         try {
-            HttpResponse<byte[]> response = get(url, Duration.ofSeconds(30), false);
-            if (response.statusCode() == 404) return new Fetched.Absent<>();
-            if (response.statusCode() != 200) {
-                throw new IOException("GitHub answered " + response.statusCode() + " for " + url);
+            HttpResponse<InputStream> response = get(url, Duration.ofSeconds(30), false,
+                    HttpResponse.BodyHandlers.ofInputStream());
+            byte[] read;
+            // One byte past the limit is enough to refuse it; closing the stream ends the download there.
+            try (InputStream body = response.body()) {
+                if (response.statusCode() == 404) return new Fetched.Absent<>();
+                if (response.statusCode() != 200) {
+                    throw new IOException("GitHub answered " + response.statusCode() + " for " + url);
+                }
+                read = body.readNBytes(MAX_POM_BYTES + 1);
             }
-            if (response.body().length > MAX_POM_BYTES) {
+            if (read.length > MAX_POM_BYTES) {
                 return new Fetched.Unreadable<>(path + " is over 2 MB, more than this version of BotMaker reads");
             }
-            return new Fetched.Found<>(new String(response.body(), StandardCharsets.UTF_8));
+            return new Fetched.Found<>(new String(read, StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -271,13 +270,18 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
     }
 
     private HttpResponse<byte[]> get(String url, Duration timeout, boolean api) throws IOException {
+        return get(url, timeout, api, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private <T> HttpResponse<T> get(String url, Duration timeout, boolean api, HttpResponse.BodyHandler<T> body)
+            throws IOException {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(timeout).GET();
         if (api) {
             request.header("Accept", "application/vnd.github+json");
             if (token != null) request.header("Authorization", "Bearer " + token);
         }
         try {
-            return http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+            return http.send(request.build(), body);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted while fetching " + url, e);

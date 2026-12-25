@@ -23,6 +23,11 @@ class SubjectsTest {
     }
 
     @Test
+    void a_tag_whose_number_is_too_long_is_no_release() {
+        assertEquals("v1.2.0", Subjects.previous(List.of("v1.2.0", "v1.99999999999.0"), "main-SNAPSHOT"));
+    }
+
+    @Test
     void a_first_release_has_none() {
         assertNull(Subjects.previous(TAGS, "1.0.0-SNAPSHOT"));
         assertNull(Subjects.previous(List.of(), "1.0.0"));

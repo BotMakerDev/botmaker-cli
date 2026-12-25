@@ -36,15 +36,32 @@ import java.util.regex.Pattern;
  * so that "the check downloads what a bot project would download" is one implementation rather than two.
  * {@link #fromDirectory} stays package-private: a working copy is the author's question, and the catalog
  * has no working copy to ask about.
+ *
+ * <p>What it fetches (a published pom, the last release's jars) is in temporary folders a {@link PluginSubject} names,
+ * kept until {@link #close}: close once the subjects have been checked. A closed one can be asked again.
  */
-public final class Subjects {
+public final class Subjects implements AutoCloseable {
 
     private final Console console;
     private final Mvn mvn;
+    private final List<TempFolder> folders = new ArrayList<>();
 
     public Subjects(Console console, Mvn mvn) {
         this.console = console;
         this.mvn = mvn;
+    }
+
+    /** Deletes what the subjects resolved so far were fetched into. */
+    @Override
+    public synchronized void close() {
+        folders.forEach(TempFolder::close);
+        folders.clear();
+    }
+
+    private synchronized Path folder(String prefix) throws IOException {
+        TempFolder folder = TempFolder.create(prefix);
+        folders.add(folder);
+        return folder.path();
     }
 
     /**
@@ -229,18 +246,16 @@ public final class Subjects {
 
     /**
      * The newest of {@code tags} older than {@code version} (the newest of all when {@code version} is no
-     * {@code X.Y.Z}), its jar and sources jar fetched as any coordinate is, into a temporary folder deleted when this
-     * process ends. None when no tag is a version.
+     * {@code X.Y.Z}), its jar and sources jar fetched as any coordinate is, into a temporary folder deleted by
+     * {@link #close}. None when no tag is a version.
      */
     LastRelease lastRelease(String groupId, String artifactId, String version, List<String> tags, Path pom,
                             Path libraryNow) throws IOException {
         String last = previous(tags, version);
         if (last == null) return LastRelease.none();
         String coordinate = groupId + ":" + artifactId + ":" + last;
-        Path work = Files.createTempDirectory("botmaker-last");
-        work.toFile().deleteOnExit();
+        Path work = folder("botmaker-last");
         Files.writeString(work.resolve("pom.xml"), resolverPom(List.of()));
-        work.resolve("pom.xml").toFile().deleteOnExit();
         console.step("Fetching " + coordinate + ", the last release…");
         Path jar = fetched(work, coordinate, "jar", artifactId + "-" + last + ".jar");
         if (jar == null) {
@@ -254,7 +269,6 @@ public final class Subjects {
         Mvn.Result copied = mvn.run(work, "-q", "dependency:copy", "-Dartifact=" + coordinate + ":" + kind,
                 "-DoutputDirectory=" + work);
         Path out = work.resolve(file);
-        out.toFile().deleteOnExit();
         return copied.ok() && Files.isRegularFile(out) ? out : null;
     }
 
@@ -278,8 +292,12 @@ public final class Subjects {
     private static int[] numbers(String version) {
         Matcher matcher = version == null ? null : VERSION.matcher(version.strip());
         if (matcher == null || !matcher.matches()) return null;
-        return new int[]{Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)),
-                Integer.parseInt(matcher.group(3))};
+        try {
+            return new int[]{Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)),
+                    Integer.parseInt(matcher.group(3))};
+        } catch (NumberFormatException tooLarge) {
+            return null; // Digits no version has: a tag of another kind, a date with its time.
+        }
     }
 
     /**
@@ -319,7 +337,7 @@ public final class Subjects {
         }
         String coordinate = String.join(" + ", coordinates);
         String[] parts = split.getFirst();
-        Path work = Files.createTempDirectory("botmaker-validate");
+        Path work = folder("botmaker-validate");
         Path pom = work.resolve("pom.xml");
         Files.writeString(pom, resolverPom(split));
 

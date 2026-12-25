@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.ai;
 
+import com.botmaker.cli.WholeFile;
 import com.fasterxml.jackson.core.JacksonException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -150,7 +151,7 @@ public final class McpInstall {
     /**
      * The server's table, and any nested in it, taken out of {@code file} and written at its end. A file whose shape
      * a line reader cannot be sure of is left alone: a multi-line string, or the server named another way (a dotted
-     * key, an inline table).
+     * key, an inline table). Comments above the table that follows the server's own are that table's, and stay.
      */
     static Done codex(Path file, Server server) throws IOException {
         String old = Files.exists(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
@@ -158,12 +159,26 @@ public final class McpInstall {
             return new Done(Result.LEFT_ALONE, file, "it has a multi-line string; add the entry yourself");
         }
         List<String> kept = new ArrayList<>();
+        // The comments since the own table's last key: the next table's, unless that one is the server's too.
+        List<String> above = new ArrayList<>();
         boolean inOwn = false;
         for (String line : old.split("\n", -1)) {
             String bare = line.strip();
-            if (bare.startsWith("[")) inOwn = CODEX_OWN_HEADER.matcher(bare).matches();
-            if (!inOwn) kept.add(line);
+            if (bare.startsWith("[")) {
+                boolean own = CODEX_OWN_HEADER.matcher(bare).matches();
+                if (!own) kept.addAll(above);
+                above.clear();
+                inOwn = own;
+            }
+            if (!inOwn) {
+                kept.add(line);
+            } else if (bare.startsWith("#") || bare.isEmpty() && !above.isEmpty()) {
+                above.add(line);
+            } else if (!bare.isEmpty()) {
+                above.clear();
+            }
         }
+        kept.addAll(above);
         if (kept.stream().anyMatch(l -> CODEX_NAMED.matcher(l.strip()).find())) {
             return new Done(Result.LEFT_ALONE, file, "it names " + AiTool.SERVER + " outside its own table");
         }
@@ -171,7 +186,7 @@ public final class McpInstall {
         String text = (rest.isEmpty() ? "" : rest + "\n\n") + codexTable(server);
         if (text.equals(old)) return new Done(Result.ALREADY, file, "");
         Files.createDirectories(file.getParent());
-        Files.writeString(file, text, StandardCharsets.UTF_8);
+        WholeFile.write(file, text);
         return new Done(Result.WRITTEN, file, "");
     }
 
@@ -236,7 +251,7 @@ public final class McpInstall {
         if (wanted.equals(servers.get(AiTool.SERVER))) return new Done(Result.ALREADY, file, "");
         (servers.isObject() ? (ObjectNode) servers : root.putObject(group)).set(AiTool.SERVER, wanted);
         Files.createDirectories(file.getParent());
-        Files.writeString(file, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
+        WholeFile.write(file, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
         return new Done(Result.WRITTEN, file, "");
     }
 

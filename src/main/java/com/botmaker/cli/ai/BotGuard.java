@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.ai;
 
+import com.botmaker.cli.WholeFile;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -134,7 +135,8 @@ public final class BotGuard {
 
     /**
      * Guards every client in {@code botFolder}, writing a file only when something is missing, and keeps the files
-     * that are this machine's out of the bot's versions. Prints nothing: {@link Guard#warning} says what to.
+     * that are this machine's out of the bot's versions. {@link Guard#warning} says what to tell a person; only why a
+     * file could not be written goes to {@code System.err}.
      */
     public static List<Guard> ensure(Path botFolder) {
         List<Guard> guards = List.of(
@@ -268,7 +270,7 @@ public final class BotGuard {
         if (result != Result.WRITTEN) return result;
         try {
             Files.createDirectories(path.toAbsolutePath().getParent());
-            JSON.writeValue(path.toFile(), root);
+            WholeFile.write(path, JSON.writeValueAsString(root));
             return Result.WRITTEN;
         } catch (IOException e) {
             System.err.println("Could not write " + path + ": " + e.getMessage());
@@ -279,7 +281,7 @@ public final class BotGuard {
     private static Result write(Path file, String text) {
         try {
             Files.createDirectories(file.toAbsolutePath().getParent());
-            Files.writeString(file, text, StandardCharsets.UTF_8);
+            WholeFile.write(file, text);
             return Result.WRITTEN;
         } catch (IOException e) {
             System.err.println("Could not write " + file + ": " + e.getMessage());
@@ -305,7 +307,7 @@ public final class BotGuard {
             if (added.isEmpty()) return;
             Files.createDirectories(exclude.getParent());
             String separator = existing.isEmpty() || existing.endsWith("\n") ? "" : System.lineSeparator();
-            Files.writeString(exclude, existing + separator + added);
+            WholeFile.write(exclude, existing + separator + added);
         } catch (IOException e) {
             System.err.println("Could not write " + exclude + ": " + e.getMessage());
         }

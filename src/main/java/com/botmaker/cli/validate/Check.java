@@ -6,15 +6,15 @@ package com.botmaker.cli.validate;
 /**
  * The things asked of a plugin, in the order they are asked.
  *
- * <p><b>An enum rather than seven strings, and the reason is the whole point of this package.</b> Two
- * programs in two repositories report these: the author's {@code botmaker validate} and the registry's CI on
- * a pull request. A check named in one place and spelled differently in the other is a PR that fails for a
+ * <p><b>An enum rather than strings, and the reason is the whole point of this package.</b> Two programs in
+ * two repositories report these: the author's {@code botmaker plugin validate} and the catalog's CI on a pull
+ * request. A check named in one place and spelled differently in the other is a PR that fails for a
  * reason its author could not have seen coming, which is exactly what the gate exists to prevent. So the
  * name and the sentence live here, once, and both readers print what they are given.
  *
  * <p>The order is a dependency order, not a preference: nothing can be said about a plugin's palette until
- * it has loaded, and nothing can be said about anything until the classpath resolves. A run stops at the
- * first {@link Status#FAIL} whose successors would be meaningless, and says so.
+ * it has loaded, and nothing can be said about anything until the classpath resolves. Every check is always
+ * reported: one that a {@link Status#FAIL} before it makes meaningless is a {@link Status#SKIP} that says why.
  */
 public enum Check {
 
@@ -89,15 +89,15 @@ public enum Check {
     POM_SCOPES("pom-scopes", "The plugin's dependency scopes are right"),
 
     /**
-     * Nothing a plugin's own code links is declared {@code optional}.
+     * {@code botmaker-plugin-toolkit} is not declared {@code optional}; no other dependency is asked about.
      *
      * <p>Separate from {@link #POM_SCOPES} because it is a different word with a different reader:
      * {@code scope} says what is on the classpath while this jar builds and runs, {@code optional} says what
      * a <i>consumer</i> of this jar resolves. An {@code optional} toolkit is present in every test the
      * author runs and absent from the classpath a host loads the plugin onto, which is why this one has
-     * shipped three times and is the last check rather than a clause in the previous one.
+     * shipped three times and is a check of its own rather than a clause in the previous one.
      */
-    PLUGIN_DEPS("plugin-deps", "Nothing the plugin needs is declared optional"),
+    PLUGIN_DEPS("plugin-deps", "The toolkit is not declared optional"),
 
     /**
      * The plugin's own classpath entry carries {@code META-INF/botmaker/changelog.md} and {@code icon.png}, which

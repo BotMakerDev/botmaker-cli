@@ -108,6 +108,13 @@ class BlankProjectTest {
     }
 
     @Test
+    void a_name_or_package_java_cannot_carry_is_refused() throws IOException {
+        assertThrows(IOException.class, () -> BlankProject.requireUsable("2fa", "com.twofa"));
+        assertThrows(IOException.class, () -> BlankProject.requireUsable("new", "com.new"));
+        BlankProject.requireUsable("new", "com.newbot");   // its class is New
+    }
+
+    @Test
     void writing_lands_every_file_and_refuses_a_directory_that_holds_anything() throws Exception {
         Path project = root.resolve("farmbot");
         BlankProject.write(project, "farmbot", "com.farmbot");

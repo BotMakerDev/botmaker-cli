@@ -45,6 +45,15 @@ class PublishTargetTest {
     }
 
     @Test
+    void a_refused_origin_is_named_by_its_address_alone() throws Exception {
+        FakeRunner.repository(dir, "https://made-up-user:made-up-word@gitlab.com/alice/farmbot.git");
+        Refusal refusal = assertThrows(Refusal.class,
+                () -> PublishTarget.of(dir, EntryPath.Kind.BOT, Optional.empty(), "alice", runner.host(dir)));
+        assertTrue(refusal.getMessage().contains("origin is https://gitlab.com/alice/farmbot.git, not"),
+                refusal.getMessage());
+    }
+
+    @Test
     void a_folder_that_is_not_a_repository_is_a_new_bot_or_a_refused_plugin() throws Exception {
         PublishTarget bot = PublishTarget.of(dir, EntryPath.Kind.BOT, Optional.empty(), "alice", runner.host(dir));
         assertTrue(bot.fresh() && bot.create(), bot.toString());

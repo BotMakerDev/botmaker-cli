@@ -88,12 +88,17 @@ public final class SelfUpdate {
             return Optional.of("botmaker is not running from a jar (an IDE or a test run), so there is nothing to "
                     + "replace.");
         }
-        Path dir = jar.toAbsolutePath().getParent();
+        try {
+            jar = jar.toRealPath();   // a link to the jar: whose copy it is, the jar itself says
+        } catch (IOException e) {
+            return Optional.of(jar + " cannot be read, so it cannot be replaced: " + e.getMessage());
+        }
+        Path dir = jar.getParent();
         if (dir.equals(PACKAGED)) {
             return Optional.of("This botmaker was installed by your package manager, which updates it: "
                     + "`sudo dnf upgrade botmaker` or `sudo apt-get install --only-upgrade botmaker`.");
         }
-        String path = jar.toAbsolutePath().toString().replace('\\', '/');
+        String path = jar.toString().replace('\\', '/');
         if (path.contains("/.m2/repository/") || path.contains("/.jbang/")) {
             return Optional.of("This botmaker runs from a Maven or JBang cache, which this command does not manage: "
                     + "JBang keeps its copy current, and a copy of your own is the release's " + ASSET + ".");

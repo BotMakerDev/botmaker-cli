@@ -147,6 +147,14 @@ class SelfUpdateTest {
     }
 
     @Test
+    void aLinkToACachesJarIsRefusedAsTheCachesJarIs() throws IOException {
+        Path cached = Files.write(Files.createDirectories(dir.resolve(".m2/repository/x")).resolve("x.jar"), OLD);
+        Path link = Files.createSymbolicLink(dir.resolve("botmaker.jar"), cached);
+
+        assertTrue(SelfUpdate.refusal(link).orElseThrow().contains("Maven or JBang cache"));
+    }
+
+    @Test
     void aChecksumTheUserKeptBesideTheirOwnJarIsNoRefusal() throws IOException {
         Path jar = jar();
         Files.writeString(jar.resolveSibling(jar.getFileName() + ".sha256"), "x");

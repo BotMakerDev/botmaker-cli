@@ -36,7 +36,7 @@ public record ApprovedRelease(String tag, String commit, String jarSha256, Strin
      * Why and when a release was pulled.
      *
      * @param reason 1–300 characters, shown to whoever is on the release
-     * @param at     an ISO-8601 instant, within a day of the check that approved the yank
+     * @param at     an ISO-8601 instant, at most a day ahead of the check; any time before it is taken
      */
     @JsonPropertyOrder({"reason", "at"})
     public record Yanked(String reason, String at) {

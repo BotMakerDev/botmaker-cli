@@ -76,6 +76,10 @@ class StudioUpdateTest {
         return sum;
     }
 
+    private interface Command {
+        int run(List<String> argv) throws IOException;
+    }
+
     /** A computer of {@code platform}: the paths in {@code files} exist, the programs in {@code path} are found. */
     private static final class FakeHost implements StudioHost {
         final Platform platform;
@@ -103,10 +107,13 @@ class StudioUpdateTest {
         @Override public boolean terminal() { return terminal; }
         @Override public boolean installed(Format format) { return format == packaged; }
 
+        /** What a command does before it answers its exit code; nothing and 0 unless a test says so. */
+        Command command = argv -> 0;
+
         @Override
-        public int run(List<String> argv) {
+        public int run(List<String> argv) throws IOException {
             ran.add(argv);
-            return 0;
+            return command.run(argv);
         }
 
         @Override
@@ -216,6 +223,31 @@ class StudioUpdateTest {
         assertArrayEquals(NEW, Files.readAllBytes(image));
         assertTrue(Files.isExecutable(image));
         assertFalse(Files.exists(dir.resolve("BotMaker-Studio.AppImage.part")));
+    }
+
+    /** macOS keeps a volume it is still reading: the app is copied by then, so the update goes on. */
+    @Test
+    void aDmgThatDoesNotUnmountIsForcedAndTheAppStillReplaced() throws IOException {
+        for (boolean unreachable : new boolean[]{false, true}) {
+            Path bundle = Files.createDirectories(dir.resolve("BotMaker Studio.app"));
+            Files.writeString(bundle.resolve("version"), "old");
+            FakeHost host = new FakeHost(Platform.MAC);
+            host.command = argv -> {
+                if (argv.getFirst().equals("ditto")) {
+                    Files.writeString(Files.createDirectories(Path.of(argv.getLast())).resolve("version"), "new");
+                }
+                if (!argv.contains("detach")) return 0;
+                if (unreachable) throw new IOException("hdiutil could not be started");
+                return 16;
+            };
+
+            Outcome outcome = new StudioUpdate(new FakeReleases(sha256Of(NEW, dir)), host, Caller.COMMAND,
+                    new StudioInstall.AppBundle(bundle), Optional.of("1.14.0")).update(f -> { });
+
+            assertEquals(new Outcome.Updated(TAG), outcome);
+            assertEquals("new", Files.readString(bundle.resolve("version")));
+            assertEquals(List.of("hdiutil", "detach", "-force", "-quiet"), host.ran.getLast().subList(0, 4));
+        }
     }
 
     @Test

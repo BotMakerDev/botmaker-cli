@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.bmk;
 
+import com.botmaker.cli.Sha256;
 import com.botmaker.cli.project.Poms;
 import com.botmaker.java.edit.helpers.BotEntry;
 
@@ -46,7 +47,7 @@ public final class BotFiles {
 
     /** The {@code .bmk}'s sha256, lowercase hex: what the catalog pins as {@code bmkSha256}. */
     public static String sha256(Path bmk) throws IOException {
-        return BotFile.sha256(bmk);
+        return Sha256.of(bmk);
     }
 
     /** {@code Firestone-1.0.0.bmk} for {@code Firestone} at {@code v1.0.0}: a leading {@code v} is dropped. */

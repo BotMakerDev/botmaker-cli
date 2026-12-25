@@ -10,8 +10,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 /**
  * The two mappers the catalog reads and writes with.
  *
- * <p>{@link #strict()} for what a person or another job wrote (entry files, {@code publishers.json},
- * {@code facts.json}): an unknown field is a refusal, because the check's rule is "exactly this schema".
+ * <p>{@link #strict()} for what a person wrote (entry files, advisories, {@code publishers.json}): an unknown field is a refusal, because the check's rule is "exactly this schema".
  * {@link #lenient()} only for reading back the catalog's own generated {@code catalog.json}.
  */
 public final class CatalogJson {

@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.bmk;
 
+import com.botmaker.cli.Sha256;
 import com.fasterxml.jackson.core.util.DefaultIndenter;
 import com.fasterxml.jackson.core.util.DefaultPrettyPrinter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -18,7 +19,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -132,7 +132,7 @@ public final class BotFile {
         List<BotJson.Lib> libs = new ArrayList<>();
         for (Jar jar : jars.stream().sorted(Comparator.comparing(Jar::coordinate)).toList()) {
             byte[] bytes = Files.readAllBytes(jar.file());   // read once: the sha listed is of the bytes packed
-            String sha = HexFormat.of().formatHex(digest().digest(bytes));
+            String sha = HexFormat.of().formatHex(Sha256.digest().digest(bytes));
             BotJson.Lib unpacked = new BotJson.Lib(null, jar.coordinate(), sha);
             if (central.serves(unpacked, bytes)) {
                 libs.add(unpacked);
@@ -186,7 +186,7 @@ public final class BotFile {
                 if (!isLibEntry(entry.getName())) continue;
                 String sha = listed.remove(entry.getName());
                 if (sha == null) throw new Refused(entry.getName() + " is not listed in bot.json.");
-                MessageDigest digest = digest();
+                MessageDigest digest = Sha256.digest();
                 try (InputStream in = zip.getInputStream(entry)) {
                     total += copy(in, digest, null, MAX_UNPACKED - total);
                 }
@@ -319,22 +319,6 @@ public final class BotFile {
 
     private static String libPath(BotJson.Lib lib) {
         return "lib/" + lib.artifactId() + "-" + lib.version() + lib.classifier().map(c -> "-" + c).orElse("") + ".jar";
-    }
-
-    static String sha256(Path file) throws IOException {
-        MessageDigest digest = digest();
-        try (InputStream in = Files.newInputStream(file)) {
-            copy(in, digest, null, Long.MAX_VALUE);
-        }
-        return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static MessageDigest digest() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("every JDK has SHA-256", e);
-        }
     }
 
     /** Copies {@code in} to a digest and/or a stream, refusing past {@code limit} bytes; the count copied. */

@@ -5,6 +5,7 @@ package com.botmaker.cli.publish;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Locale;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -40,6 +41,19 @@ class VersionTest {
         assertTrue(Version.parse("1.2.0-rc1").isEmpty());
         assertTrue(Version.parse("demo-2026").isEmpty());
         assertTrue(Version.parse(null).isEmpty());
+        assertTrue(Version.parse("1.0.99999999999").isEmpty(), "a number too long to count with");
+    }
+
+    /** Turkish lowercases an I to a dotless one. */
+    @Test
+    void aLevelIsSpelledAlikeInEveryLanguage() {
+        Locale before = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.of("tr", "TR"));
+            assertEquals("minor", Level.MINOR.spelling());
+        } finally {
+            Locale.setDefault(before);
+        }
     }
 
     @Test

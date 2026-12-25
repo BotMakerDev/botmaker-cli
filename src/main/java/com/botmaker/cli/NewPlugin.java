@@ -22,7 +22,7 @@ public final class NewPlugin {
     /** A GitHub account name, as the command takes it. */
     private static final Pattern ACCOUNT = Pattern.compile("[A-Za-z0-9][A-Za-z0-9-]*");
     /** A repository name: what the folder, the pom's artifactId and the modules are named after. */
-    private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
+    static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     /**
      * The plugin written.

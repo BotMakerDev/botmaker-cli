@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -123,6 +124,50 @@ class IssueReportsTest {
         Reports offline = new IssueReports(github, cache).read(BOT);
         assertEquals(rebuilt.report().occurrences(), offline.report().occurrences());
         assertTrue(offline.notes().getFirst().startsWith("GitHub could not be read"), offline.notes().toString());
+    }
+
+    /** GitHub's list as it serves it: by update time, from {@code since}, a page at a time. */
+    private static final class MovingGitHub implements GitHubGet {
+        /** Issue number to its update time. */
+        final Map<Integer, String> updated = new HashMap<>();
+        int asked;
+
+        @Override
+        public String get(String path) {
+            Map<String, String> query = new HashMap<>();
+            for (String pair : path.substring(path.indexOf('?') + 1).split("&")) {
+                query.put(pair.substring(0, pair.indexOf('=')),
+                        URLDecoder.decode(pair.substring(pair.indexOf('=') + 1), StandardCharsets.UTF_8));
+            }
+            int size = Integer.parseInt(query.get("per_page"));
+            ArrayNode list = JSON.createArrayNode();
+            updated.entrySet().stream().filter(e -> e.getValue().compareTo(query.getOrDefault("since", "")) >= 0)
+                    .sorted(Map.Entry.<Integer, String>comparingByValue().thenComparing(Map.Entry.comparingByKey()))
+                    .skip((long) (Integer.parseInt(query.get("page")) - 1) * size).limit(size)
+                    .forEach(e -> list.addObject().put("number", e.getKey()).put("state", "open")
+                            .put("title", IssueText.title(PROBLEM, SCRUB))
+                            .put("body", IssueText.body(PROBLEM, facts("v1"), SCRUB)).put("comments", 0)
+                            .put("created_at", "2026-11-01T10:00:00Z").put("updated_at", e.getValue()));
+            if (asked++ == 0) updated.put(1, "2026-11-30T00:00:00Z");   // someone comments on the first one
+            return list.toString();
+        }
+    }
+
+    @Test
+    void anIssueUpdatedWhileTheListIsReadHidesNoOther() {
+        MovingGitHub github = new MovingGitHub();
+        for (int n = 1; n <= 250; n++) {
+            github.updated.put(n, "2026-11-02T10:%02d:%02dZ".formatted(n / 60, n % 60));
+        }
+        assertEquals(250, new IssueReports(github, cache).read(BOT).issues().get(PROBLEM.fingerprint()).size());
+    }
+
+    @Test
+    void moreIssuesOfOneSecondThanAPageHoldsAreAllRead() {
+        MovingGitHub github = new MovingGitHub();
+        for (int n = 1; n <= 250; n++) github.updated.put(n, "2026-11-02T10:00:00Z");
+        github.asked = 1;   // nothing moves
+        assertEquals(250, new IssueReports(github, cache).read(BOT).issues().get(PROBLEM.fingerprint()).size());
     }
 
     @Test

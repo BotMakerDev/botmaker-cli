@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.publish;
 
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -18,7 +19,7 @@ public enum Level {
 
     /** The word as the command line spells it. */
     public String spelling() {
-        return name().toLowerCase();
+        return name().toLowerCase(Locale.ROOT);
     }
 
     /** The level a word names, or empty — the caller turns that into its own refusal. */

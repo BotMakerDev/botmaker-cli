@@ -21,6 +21,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -488,6 +490,33 @@ class PublishTest {
     }
 
     @Test
+    void a_bot_folder_whose_gitignore_forgets_the_build_gets_the_line_added() throws Exception {
+        Path bot = Files.createDirectories(dir.resolve("farmbot"));
+        FakeRunner.botFiles(bot);
+        Files.createDirectories(bot.resolve("target/classes"));
+        Files.writeString(bot.resolve("target/classes/Main.class"), "built");
+        Files.writeString(bot.resolve(".gitignore"), "*.log");
+        dir = bot;
+        facts.repo("somedev/farmbot", 2, "", null);
+        assertInstanceOf(Publish.Outcome.Opened.class, publish(EntryPath.Kind.BOT, Optional.empty(), false));
+        assertEquals("*.log\ntarget/\n", Files.readString(bot.resolve(".gitignore")));
+        assertThrows(IOException.class, () -> FakeRunner.git(bot, "ls-files", "--error-unmatch",
+                "target/classes/Main.class"));
+    }
+
+    @Test
+    void a_gitignore_in_another_encoding_that_names_the_build_is_left_as_it_is() throws Exception {
+        Path bot = Files.createDirectories(dir.resolve("farmbot"));
+        FakeRunner.botFiles(bot);
+        byte[] latin1 = "# g\u00e9n\u00e9r\u00e9\ntarget/\n".getBytes(StandardCharsets.ISO_8859_1);
+        Files.write(bot.resolve(".gitignore"), latin1);
+        dir = bot;
+        facts.repo("somedev/farmbot", 2, "", null);
+        assertInstanceOf(Publish.Outcome.Opened.class, publish(EntryPath.Kind.BOT, Optional.empty(), false));
+        assertArrayEquals(latin1, Files.readAllBytes(bot.resolve(".gitignore")));
+    }
+
+    @Test
     void a_failed_push_stops_before_the_tag() throws Exception {
         JitpackFiles.write(dir, JitpackFiles.bundled());
         FakeRunner.repository(dir, ORIGIN);
@@ -510,16 +539,6 @@ class PublishTest {
                 List.of()));
         Publish.Outcome outcome = publish(EntryPath.Kind.PLUGIN, Optional.of("v0.1.0"), false);
         assertInstanceOf(Publish.Outcome.Opened.class, outcome, outcome.toString());
-    }
-
-    @Test
-    void checks_left_to_the_catalog_never_publish_a_new_version() throws Exception {
-        FakeRunner.repository(dir, ORIGIN);
-        Publish.Outcome outcome = new Publish(facts, catalog, Checks.LEFT_TO_THE_CATALOG, jitpack, duration -> true)
-                .run(new PublishRequest(dir, EntryPath.Kind.PLUGIN, Level.PATCH, Optional.empty(), Optional.empty(),
-                        false, "test"), FakeRunner.QUIET, runner.host(dir));
-        assertInstanceOf(Publish.Outcome.Refused.class, outcome);
-        assertEquals(List.of(), runner.changes);
     }
 
     @Test

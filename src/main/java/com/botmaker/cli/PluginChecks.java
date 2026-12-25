@@ -35,7 +35,7 @@ public final class PluginChecks implements Checks {
 
     @Override
     public Result folder(PublishTarget target, Listener listener) {
-        try {
+        try (subjects) {
             return validated(subjects.fromDirectory(target.dir(), true), listener,
                     "the plugin does not pass its own checks (above).");
         } catch (IOException e) {
@@ -45,7 +45,7 @@ public final class PluginChecks implements Checks {
 
     @Override
     public Result published(String coordinate, Listener listener) {
-        try {
+        try (subjects) {
             return validated(subjects.fromCoordinate(coordinate), listener,
                     "the published jar does not pass the plugin's checks (above).");
         } catch (IOException e) {

@@ -129,6 +129,30 @@ class PluginModelTest {
         assertTrue(refs.contains("Ref.Of2<Farewell, String[][], Farewell> FAREWELL_SIGNED"), refs);
     }
 
+    /** A second name of the old file still holds the old text: the new one took its place, and was not written over it. */
+    @Test
+    void a_changed_file_is_replaced_whole_and_put_back_whole(@TempDir Path work) throws IOException {
+        Example example = Example.write(work, PluginModelTest::grow);
+        GlueEdits edits = GlueEdits.open(example.model());
+        example.model().gaps().forEach(edits::fix);
+        List<Path> seconds = new ArrayList<>();
+        List<Path> files;
+        try (Stream<Path> all = Files.walk(work)) {
+            files = all.filter(f -> f.toString().endsWith(".java")).toList();
+        }
+        for (Path file : files) {
+            seconds.add(Files.createLink(file.resolveSibling(file.getFileName() + ".second"), file));
+        }
+        List<String> before = new ArrayList<>();
+        for (Path file : files) before.add(read(file));
+
+        List<GlueEdits.Written> written = edits.write();
+        assertTrue(written.stream().anyMatch(w -> w.before() != null), written::toString);
+        for (int i = 0; i < files.size(); i++) assertEquals(before.get(i), read(seconds.get(i)));
+        GlueEdits.restore(written);
+        for (int i = 0; i < files.size(); i++) assertEquals(before.get(i), read(files.get(i)));
+    }
+
     @Test
     void a_point_adds_its_step_once(@TempDir Path work) throws IOException {
         Example example = Example.write(work, PluginModelTest::grow);

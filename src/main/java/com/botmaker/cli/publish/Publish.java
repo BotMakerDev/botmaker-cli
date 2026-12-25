@@ -32,7 +32,7 @@ import java.util.stream.Stream;
 
 /**
  * A plugin or a bot published from its folder and listed in the catalog: the one implementation the cli's
- * {@code plugin publish} and {@code bot publish}, the release library and Studio's Publish call (2026-10-24).
+ * {@code plugin publish} and {@code bot publish}, sluice's release and Studio's Publish call (2026-10-24).
  *
  * <h2>The steps, each refusing before the next</h2>
  * <ol>
@@ -45,7 +45,7 @@ import java.util.stream.Stream;
  *       differs from this jar's, {@code HEAD} pushed (the repository created first for a bot with no {@code origin}), the
  *       tag made and pushed, the GitHub Release made as the signed-in user. Each part is skipped when already
  *       done, so a re-run after a failure finishes it.</li>
- *   <li><b>A plugin waits for JitPack</b> (the release library's poll; a build that failed is broken for good) and
+ *   <li><b>A plugin waits for JitPack</b> ({@link Jitpack#waitFor}; a build that failed is broken for good) and
  *       its jar is {@link Checks#published checked} as the catalog's check will build it. <b>A bot attaches its
  *       {@code .bmk}</b> to the release ({@link PublishHost#bmk}, {@link PublishHost#uploadAsset}), pinned as
  *       {@code bmkSha256}; the catalog's check rebuilds it from the commit.</li>

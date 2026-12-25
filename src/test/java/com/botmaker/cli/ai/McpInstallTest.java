@@ -75,6 +75,42 @@ class McpInstallTest {
         assertTrue(Files.readString(file).contains("command = 'C:\\jdk\\bin\\java.exe'"), "a Windows path as it is");
     }
 
+    /** What the user wrote above the table that follows the server's is about that table. */
+    @Test
+    void codexKeepsTheCommentAboveTheNextTable() throws IOException {
+        Path file = home.resolve("config.toml");
+        Files.writeString(file, """
+                model = "gpt-5"
+
+                [mcp_servers.botmaker]
+                # ours
+                command = 'old'
+
+                # my other server,
+                # at work
+
+                [mcp_servers.other]
+                command = 'other'
+                """);
+        assertEquals(McpInstall.Result.WRITTEN, McpInstall.codex(file, DEV).result());
+        String text = Files.readString(file);
+        assertTrue(text.startsWith("model = \"gpt-5\"\n\n# my other server,\n# at work\n\n[mcp_servers.other]\n"), text);
+        assertTrue(!text.contains("# ours"), text);
+        assertEquals(McpInstall.Result.ALREADY, McpInstall.codex(file, DEV).result());
+    }
+
+    /** A second name of the old file still holds the old text: the new one took its place, and was not written over it. */
+    @Test
+    void aConfigIsReplacedWhole() throws IOException {
+        for (AiTool tool : List.of(AiTool.CODEX, AiTool.OPENCODE, AiTool.GEMINI)) {
+            String mine = tool == AiTool.CODEX ? "model = 'mine'\n" : "{\"model\": \"mine\"}";
+            Path file = Files.writeString(home.resolve(tool.name()), mine);
+            Path second = Files.createLink(home.resolve(tool.name() + ".second"), file);
+            assertEquals(McpInstall.Result.WRITTEN, McpInstall.install(tool, file, DEV).result());
+            assertEquals(mine, Files.readString(second), tool.name());
+        }
+    }
+
     @Test
     void aMissingCodexConfigIsCreated() throws IOException {
         Path file = home.resolve(".codex/config.toml");

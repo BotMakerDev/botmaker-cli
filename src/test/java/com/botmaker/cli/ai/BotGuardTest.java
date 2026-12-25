@@ -65,6 +65,17 @@ class BotGuardTest {
         assertTrue(second.stream().allMatch(g -> g.result() == BotGuard.Result.ALREADY), second.toString());
     }
 
+    /** A second name of the old file still holds the old text: the new one took its place, and was not written over it. */
+    @Test
+    void theUsersSettingsAreReplacedWhole() throws IOException {
+        Files.createDirectories(bot.resolve(".claude"));
+        Path file = Files.writeString(bot.resolve(BotGuard.FILE), "{\"model\": \"opus\"}");
+        Path second = Files.createLink(bot.resolve("second"), file);
+        assertEquals(BotGuard.Result.WRITTEN, claude());
+        assertEquals("{\"model\": \"opus\"}", Files.readString(second));
+        assertEquals(BotGuard.DENY, deny());
+    }
+
     @Test
     void theMachinesOwnFilesStayOutOfTheBotsVersions() throws IOException {
         Path exclude = Files.createDirectories(bot.resolve(".git/info")).resolve("exclude");

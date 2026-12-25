@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.engine;
 
+import com.botmaker.cli.WholeFile;
 import com.botmaker.cli.engine.LibraryApi.LibraryMember;
 import com.botmaker.cli.engine.LibraryApi.LibraryType;
 import com.botmaker.cli.engine.LibraryApi.Role;
@@ -115,7 +116,7 @@ public final class GlueEdits {
             if (before == null) {
                 Files.deleteIfExists(file);
             } else {
-                Files.writeString(file, before);
+                WholeFile.write(file, before);
             }
         }
     }
@@ -326,7 +327,7 @@ public final class GlueEdits {
         };
     }
 
-    /** Saves every file the session changed or created; on a failure, puts back those already saved. */
+    /** Saves every file the session changed or created, each whole; on a failure, puts back those already saved. */
     public List<Written> write() throws IOException {
         Map<Path, String> texts = new LinkedHashMap<>();
         if (check != null && check.changed) {
@@ -352,7 +353,7 @@ public final class GlueEdits {
                 Written file = source != null ? new Written(source.file, source.created ? null : source.text)
                         : new Written(check.file, check.before);
                 Files.createDirectories(file.file().getParent());
-                Files.writeString(file.file(), text.getValue());
+                WholeFile.write(file.file(), text.getValue());
                 written.add(file);
             }
         } catch (IOException e) {

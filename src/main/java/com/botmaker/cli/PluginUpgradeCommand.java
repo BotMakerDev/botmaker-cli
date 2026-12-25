@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  * (or {@code --to}'s), then compiled and validated (2026-10-27). The parent pins the contract, the toolkit and JavaFX
  * together, so this one version is everything a plugin builds against.
  *
- * <p>The parent's version literal is moved as the release library moves a child's parent pin, not by
+ * <p>The parent's version literal is moved in the pom's text, not by
  * {@code versions:update-parent}: any mojo first resolves the parent the pom names now, and the {@code -SNAPSHOT} that
  * publish sends the author here to replace is in no {@code ~/.m2} but the one that built it.
  */

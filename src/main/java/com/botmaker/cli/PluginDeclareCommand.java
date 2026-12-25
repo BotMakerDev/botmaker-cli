@@ -27,7 +27,7 @@ import java.util.regex.Pattern;
  *
  * <p>The class is one the build holds that extends {@code DeclaredPlugin} directly ({@link PluginClasses}): the one
  * there is, or the one named among several. A pom that sets the property already has it moved by
- * {@code versions:set-property}, as the release library moves a pin; one that lacks it gets the line at the top of its
+ * {@code versions:set-property}; one that lacks it gets the line at the top of its
  * {@code <properties>}, which no Maven goal adds.
  */
 @Command(name = "declare",
@@ -50,9 +50,9 @@ final class PluginDeclareCommand implements Callable<Integer> {
     @Option(names = "--no-build", description = "Trust the existing target/classes.")
     private boolean noBuild;
 
-    /** The pom's first {@code <properties>} opening a line, with its indentation and line break. */
     /** Pinned, so a run does not pick up whatever the plugin's latest happens to do. */
     private static final String VERSIONS_PLUGIN = "org.codehaus.mojo:versions-maven-plugin:2.18.0";
+    /** The pom's first {@code <properties>} opening a line, with its indentation and line break. */
     private static final Pattern PROPERTIES = Pattern.compile("(?m)^([ \\t]*)<properties>[ \\t]*(\\R)");
     /** The line {@code <properties>} is inserted before when the pom has none. */
     private static final Pattern BEFORE = Pattern.compile("(?m)^([ \\t]*)<(repositories|dependencyManagement|dependencies|build)>");

@@ -23,7 +23,7 @@ import java.util.stream.Stream;
  *   <li>{@code --tag} names it exactly. One that already has a published release is {@link Listing#EXISTING}: how a
  *       release made elsewhere is listed once {@code HEAD} has moved past it.</li>
  *   <li>{@code HEAD} carries a {@code vX.Y.Z} tag the catalog has not approved: that tag. With a published release it is
- *       {@code EXISTING} (the release library made it, or a publish stopped after the release); without one it is
+ *       {@code EXISTING} (a release made elsewhere, or a publish stopped after its release); without one it is
  *       {@link Listing#NEW} and its release is made. Either way a re-run after a failure past the tag lists that
  *       tag and never bumps again.</li>
  *   <li>Otherwise the highest {@code vX.Y.Z} reachable from {@code HEAD} or approved, bumped by the level

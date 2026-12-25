@@ -26,6 +26,8 @@ final class FakeRunner implements StepRunner {
     static final String PR_URL = "https://github.com/BotMakerDev/botmaker-catalog/pull/7";
 
     final List<List<String>> changes = new ArrayList<>();
+    /** The folder each of {@link #changes} ran in. */
+    final Set<Path> folders = new HashSet<>();
     /** {@code gh repo view} answers for these repositories. */
     final Set<String> existingRepos = new HashSet<>();
     /** A change whose command starts with one of these fails. */
@@ -65,6 +67,7 @@ final class FakeRunner implements StepRunner {
     @Override
     public Ran change(Path dir, List<String> argv) {
         changes.add(argv);
+        folders.add(dir);
         for (List<String> prefix : failing) {
             if (argv.size() >= prefix.size() && argv.subList(0, prefix.size()).equals(prefix)) {
                 return new Ran(1, "refused");

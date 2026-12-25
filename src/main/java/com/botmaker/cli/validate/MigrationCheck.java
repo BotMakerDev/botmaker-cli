@@ -50,17 +50,34 @@ import java.util.stream.Stream;
  * says what replaces it ({@link OwnBody}, 2026-12-16), or says {@link Migrate.Dropped} that nothing does. A
  * {@link Status#FAIL} since 2026-12-16: found only when the next release removes the element, it would be too late.
  *
- * <p>A rule is matched by what its own signature says, read without compiling: the owner's simple name, the
- * element's name and its parameters' simple erased types ({@code @Migrate.Self} left out). That is as much as the
- * sources say without a classpath.
+ * <p>A rule is matched by what its own signature says, read without compiling: the owner as far as the rule writes
+ * it ({@code A.Item} is the {@code Item} of any {@code A}), the element's name and its parameters' simple erased types
+ * ({@code @Migrate.Self} left out). That is as much as the sources say without a classpath.
  *
  * <p>The sources are the working copy's {@code src} beside the pom ({@code src/test} left out), else the
  * {@code -sources.jar} beside the plugin's jar; with neither, the check is a skip when anything is deprecated.
  */
 final class MigrationCheck {
 
-    /** What a rule names: its kind, the owner's simple name, the element's name and simple parameter types. */
-    record Named(Migrate.Kind kind, String owner, String name, List<String> params) {}
+    /**
+     * What a rule names: its kind, the owner as the rule writes it with a dot between nested types, the element's name
+     * (none for a type or a constructor) and simple parameter types (none for a type or a field).
+     */
+    record Named(Migrate.Kind kind, String owner, String name, List<String> params) {
+
+        /** Whether this is {@code element}: the end of its owner's full name is the owner the rule writes. */
+        boolean names(Element element) {
+            if (kind != element.kind()) return false;
+            String full = element.owner().replace('$', '.');
+            if (!full.equals(owner) && !full.endsWith("." + owner)) return false;
+            return switch (kind) {
+                case TYPE -> true;
+                case FIELD -> name.equals(element.name());
+                case CONSTRUCTOR -> params.equals(element.params());
+                case METHOD -> name.equals(element.name()) && params.equals(element.params());
+            };
+        }
+    }
 
     /**
      * What says what replaces an element of one release: its rules, its marks and its elements' own bodies.
@@ -70,8 +87,8 @@ final class MigrationCheck {
 
         /**
          * Whether a rule, {@link Migrate.Dropped} or its own body covers {@code element}, or covers a type deprecated
-         * for removal it is in. A rule names its owner by simple name, so two nested types of one name share their
-         * rules. A type nothing can make a value of, its constructors hidden and no member of it giving one, is
+         * for removal it is in. Two types whose names end alike share the rules that write no more than that end
+         * ({@link Named#names}). A type nothing can make a value of, its constructors hidden and no member of it giving one, is
          * covered when each static member a bot names is: {@code TextButton.of} is all a bot ever wrote of it.
          */
         boolean covered(Element element) {
@@ -82,9 +99,14 @@ final class MigrationCheck {
             return element.kind() == Migrate.Kind.TYPE && holder(element);
         }
 
+        /** Whether a {@code @Migrate} rule names {@code element} itself. */
+        boolean ruled(Element element) {
+            return rules.stream().anyMatch(rule -> rule.names(element));
+        }
+
         private boolean direct(Element element) {
             if (element.dropped()) return true;
-            if (rules.contains(named(element))) return true;
+            if (ruled(element)) return true;
             return body(element).filter(OwnBody::serves).isPresent();
         }
 
@@ -101,16 +123,6 @@ final class MigrationCheck {
         /** {@code element}'s own body, when its sources mark it for removal. */
         Optional<OwnBody> body(Element element) {
             return bodies.stream().filter(each -> declares(each, element)).findFirst();
-        }
-
-        static Named named(Element element) {
-            String owner = PluginApi.simpleName(element.owner());
-            return switch (element.kind()) {
-                case TYPE -> new Named(Migrate.Kind.TYPE, owner, "", List.of());
-                case FIELD -> new Named(Migrate.Kind.FIELD, owner, element.name(), List.of());
-                case CONSTRUCTOR -> new Named(Migrate.Kind.CONSTRUCTOR, owner, "", element.params());
-                case METHOD -> new Named(Migrate.Kind.METHOD, owner, element.name(), element.params());
-            };
         }
 
         /** Whether {@code body} is {@code element}'s, by its kind, owner, name and erased parameter types. */
@@ -225,7 +237,7 @@ final class MigrationCheck {
                 switch (pair.getName().getIdentifier()) {
                     case "value" -> owner = owner(value);
                     case "name" -> {
-                        if (value instanceof StringLiteral literal) owner = simple(literal.getLiteralValue());
+                        if (value instanceof StringLiteral literal) owner = literal.getLiteralValue().strip().replace('$', '.');
                     }
                     case "kind" -> {
                         if (value instanceof Name name) {
@@ -263,8 +275,14 @@ final class MigrationCheck {
         return false;
     }
 
+    /** The type a class literal names, as it is written there. */
     private static String owner(Expression value) {
-        return value instanceof TypeLiteral literal ? simple(literal.getType()) : null;
+        return value instanceof TypeLiteral literal ? bare(literal.getType()).replace('$', '.') : null;
+    }
+
+    /** {@code type} as written, without its annotations and type arguments. */
+    private static String bare(org.eclipse.jdt.core.dom.Type type) {
+        return type.toString().replaceAll("@\\S+\\s+", "").replaceAll("<.*>", "").strip();
     }
 
     /** {@code java.util.List<String>} → {@code List}, {@code a.Outer.Inner[]} → {@code Inner[]}. */
@@ -272,7 +290,7 @@ final class MigrationCheck {
         return switch (type) {
             case ParameterizedType parameterized -> simple(parameterized.getType());
             case ArrayType array -> simple(array.getElementType()) + "[]".repeat(array.getDimensions());
-            default -> simple(type.toString().replaceAll("@\\S+\\s+", "").replaceAll("<.*>", ""));
+            default -> simple(bare(type));
         };
     }
 

@@ -85,10 +85,14 @@ public final class IssueReports {
         if (since == null) clear(issues);
         Files.createDirectories(issues);
         String newest = since;
-        for (int page = 1; page <= MOST_PAGES; page++) {
+        // An issue updated between two requests leaves its place for the list's end, which moves the ones after it
+        // up a page. So the next request starts at the last item's time, and by page only within one second.
+        String from = since;
+        int page = 1;
+        for (int request = 0; request < MOST_PAGES; request++) {
             JsonNode items = JSON.readTree(github.get("repos/" + target + "/issues?state=all&sort=updated"
                     + "&direction=asc&per_page=" + PAGE + "&page=" + page
-                    + (since == null ? "" : "&since=" + URLEncoder.encode(since, StandardCharsets.UTF_8))));
+                    + (from == null ? "" : "&since=" + URLEncoder.encode(from, StandardCharsets.UTF_8))));
             if (items == null || !items.isArray()) throw new IOException("GitHub's issue list was not a list");
             for (JsonNode item : items) {
                 if (item.has("pull_request")) continue;
@@ -97,6 +101,13 @@ public final class IssueReports {
                 if (newest == null || updated.compareTo(newest) > 0) newest = updated;
             }
             if (items.size() < PAGE) break;
+            String last = items.get(items.size() - 1).path("updated_at").asText("");
+            if (from == null ? !last.isEmpty() : last.compareTo(from) > 0) {
+                from = last;
+                page = 1;
+            } else {
+                page++;
+            }
         }
         ObjectNode now = JSON.createObjectNode().put("cache", CACHE);
         if (newest != null) now.put("updated", newest);

@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.project;
 
+import javax.lang.model.SourceVersion;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -118,9 +119,13 @@ public final class BlankProject {
             throw new IOException("'" + name + "' is not a usable project name: it becomes the Maven"
                     + " artifactId, so it may hold letters, digits, '.', '_' and '-' only");
         }
-        if (!packageName.matches("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*")) {
+        if (!SourceVersion.isName(className(name))) {
+            throw new IOException("'" + name + "' is not a usable project name: its class would be " + className(name)
+                    + ", and a Java class starts with a letter");
+        }
+        if (!packageName.matches("[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*") || !SourceVersion.isName(packageName)) {
             throw new IOException("'" + packageName + "' is not a usable Java package: lowercase segments"
-                    + " of letters and digits, separated by dots");
+                    + " of letters and digits, separated by dots, none a word of Java such as `new`");
         }
     }
 

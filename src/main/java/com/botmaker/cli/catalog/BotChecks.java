@@ -5,6 +5,7 @@ package com.botmaker.cli.catalog;
 
 import com.botmaker.cli.BotExport;
 import com.botmaker.cli.Mvn;
+import com.botmaker.cli.TempFolder;
 import com.botmaker.cli.bmk.BotFile;
 import com.botmaker.cli.bmk.BotFiles;
 import com.botmaker.cli.bmk.BotJson;
@@ -64,27 +65,25 @@ public final class BotChecks {
     public static List<Finding> checkRelease(String repo, ApprovedRelease release, String path,
                                              Map<String, String> pluginRepos, Optional<Catalog> catalog,
                                              EntryFacts facts, Mvn mvn) throws IOException {
-        Path clone = Files.createDirectories(Files.createTempDirectory("catalog-bot").resolve("bot"));
-        String failure = fetch(clone, repo, release);
-        if (failure != null) return List.of(Finding.error(path, failure));
-        if (release.bmkSha256() == null) return check(clone, path, pluginRepos, mvn);
-        Path list = Files.createTempFile("catalog-deps", ".txt");
-        try {
-            // One build: the dependency list's jars are in the build's own empty repository (Mvn#runUntrusted's
-            // HOME), which a second run would not see.
-            List<Finding> found = check(clone, path, pluginRepos, mvn, "dependency:list",
+        // The home outlives the build: checkBmk reads the jars of the repository in it.
+        try (TempFolder work = TempFolder.create("catalog-bot"); TempFolder home = TempFolder.create("catalog-home")) {
+            Path clone = Files.createDirectories(work.path().resolve("bot"));
+            String failure = fetch(clone, repo, release);
+            if (failure != null) return List.of(Finding.error(path, failure));
+            if (release.bmkSha256() == null) return check(clone, path, pluginRepos, mvn, home.path());
+            Path list = work.path().resolve("deps.txt");
+            // One build: the dependency list's jars are in the build's own empty repository, in its home.
+            List<Finding> found = check(clone, path, pluginRepos, mvn, home.path(), "dependency:list",
                     "-DoutputAbsoluteArtifactFilename=true", "-DoutputFile=" + list, "-DappendOutput=false");
             if (Finding.refused(found)) return found;
             // The build ran the bot's own plugins, which may have rewritten the clone, its .git and the list: the
             // .bmk is written again from a second fetch the build never saw, and every jar it packs is checked
             // against JitPack (checkBmk). A jar Central serves byte for byte is listed, not packed: Studio fetches
             // it from Central and refuses one whose sha256 is not bot.json's.
-            Path pristine = Files.createDirectories(clone.resolveSibling("pristine"));
+            Path pristine = Files.createDirectories(work.path().resolve("pristine"));
             failure = fetch(pristine, repo, release);
             if (failure != null) return List.of(Finding.error(path, failure));
             return checkBmk(pristine, repo, release, path, BotFiles.jars(Files.readString(list)), catalog, facts);
-        } finally {
-            Files.deleteIfExists(list);
         }
     }
 
@@ -211,24 +210,18 @@ public final class BotChecks {
                 git.destroyForcibly();
                 return "timed out";
             }
+            return git.exitValue() == 0 ? null : Files.readString(log).strip();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             git.destroyForcibly();
             throw new IOException("interrupted while running git", e);
+        } finally {
+            Files.deleteIfExists(log);
         }
-        String output = Files.readString(log).strip();
-        Files.deleteIfExists(log);
-        return git.exitValue() == 0 ? null : output;
     }
 
-    /** Rules 6–8 and 10 on a working copy. */
-    public static List<Finding> check(Path clone, String path, Map<String, String> pluginRepos, Mvn mvn)
-            throws IOException {
-        return check(clone, path, pluginRepos, mvn, new String[0]);
-    }
-
-    /** {@link #check(Path, String, Map, Mvn)}, with {@code goals} run in the same build after the compile. */
-    private static List<Finding> check(Path clone, String path, Map<String, String> pluginRepos, Mvn mvn,
+    /** Rules 6–8 and 10 on a working copy, built with {@code home}; {@code goals} run in that build, after the compile. */
+    private static List<Finding> check(Path clone, String path, Map<String, String> pluginRepos, Mvn mvn, Path home,
                                        String... goals) throws IOException {
         List<Finding> pom = checkPom(clone.resolve("pom.xml"), path, pluginRepos);
         if (Finding.refused(pom)) return pom;
@@ -236,7 +229,7 @@ public final class BotChecks {
         if (Finding.refused(icon)) return icon;
         List<String> build = new ArrayList<>(List.of("compile", "-Dmaven.test.skip"));
         build.addAll(List.of(goals));
-        Mvn.Result compiled = mvn.runUntrusted(clone, Duration.ofMinutes(20), build.toArray(String[]::new));
+        Mvn.Result compiled = mvn.runUntrusted(clone, home, Duration.ofMinutes(20), build.toArray(String[]::new));
         if (!compiled.ok()) {
             return List.of(Finding.error(path, "the bot does not compile at this tag:\n" + compiled.tail(15)));
         }

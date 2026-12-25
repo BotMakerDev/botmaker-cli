@@ -74,6 +74,9 @@ fetched by the pinned commit (6: the pom declares a catalog plugin at a released
 8: a class holds `main`) and `PluginChecks` (6: `PluginValidator` passes and the jar's id is the entry's; 7: JitPack
 serves the coordinate, and its jar and pom hash to the pins). `--part rules|kind` splits them so the step that runs
 an entry's code holds no token at all (`Mvn.runUntrusted` clears its environment too); both need `--base`.
+`PluginValidator` runs in a Java process of its own (`ValidatorProcess`, 2026-12-25), for at most 10 minutes: only a
+whole report counts, one result for every `Check`, and a plugin that ends the process or never returns is refused. The
+checks' temporary folders (`TempFolder`) are deleted when the command ends.
 
 **A bot's `.bmk` is rebuilt (2026-10-25).** A bot release may pin `bmkSha256`, the sha256 of the `.bmk` its publish
 attached to the GitHub Release (`Publish.attachBmk`; an author's folder past the tag lists it without one). Rule 9

@@ -107,8 +107,7 @@ public final class Jitpack {
      * failed on Maven Central's {@code 429 Too Many Requests}, and the release waited, then tagged two more
      * modules on top of it.
      *
-     * @param sleeper how to wait between tries — a parameter so a test is not a ten-minute test
-     * @param say      each progress line
+     * @param say    each progress line
      * @param stopping whether the caller asked to stop
      * @param sleeper  how to wait between tries — a parameter so a test is not a ten-minute test
      * @return how it ended; a timeout is reported, never thrown, since the tag is already pushed

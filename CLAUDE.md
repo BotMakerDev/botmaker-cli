@@ -30,7 +30,7 @@ became BotMaker's release engine; `botmaker release` no longer exists (its notic
 
 - **`com.botmaker.cli.validate`, `com.botmaker.cli.publish` and
   `com.botmaker.cli.repair` print nothing, spawn no UI and know no command line.** A publish does every side effect through its `PublishHost` (the cli's runs every program through a `StepRunner`;
-  Studio brings its own). A rule added to `ValidateCommand` is a rule the catalog will not enforce: put it in
+  Studio brings its own). A rule added to `PluginValidateCommand` is a rule the catalog will not enforce: put it in
   `PluginValidator`, as a `Check` (`two-artifacts.md`).
 - **picocli stays `optional`**, so a consumer of the main artifact does not resolve it. `botmaker-java` is a plain
   dependency since 2026-11-09 (the user's call): `BotFiles.mainClass` reads a `.bmk`'s entry by its `BotEntry`, and the

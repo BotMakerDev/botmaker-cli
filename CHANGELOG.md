@@ -19,9 +19,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   plugin meant to have no library says `<botmaker.library>none</botmaker.library>` in its pom; it passes, and the answer
   says nothing is compared.
 - `unpublish` accepts an admin of the catalog, as `yank` does.
+- **The catalog's check runs a plugin's checks in a process of its own**, for at most 10 minutes.
+- `plugin new` refuses a name that is no repository name, and `bot new` a name or package that Java cannot carry (`2fa`,
+  `com.new`).
+- Removed, used by nothing: `Checks.LEFT_TO_THE_CATALOG`, `DerivedFacts.read`.
 
 ### Fixed
 
+- Files BotMaker shares with the user or another program (Claude's and Codex's settings, a plugin's sources in
+  `plugin fix`) are replaced whole, so an interrupted write leaves the old file. Codex's `config.toml` keeps the comment
+  above the table after BotMaker's.
+- The catalog's check asks a plugin that is only a dependency for neither its palette nor its editors; its faults
+  refused the author's entry. A plugin on the toolkit's retired groupId is held to the same scope rules as one on the current.
+- A `@Migrate` rule that names a nested type covers that type alone, not every type of the same simple name.
+- The temporary folders of `plugin validate`, the catalog's check and a publish's catalog clone are
+  deleted when the work ends.
+- A file over 2 MB on GitHub is refused without downloading the rest of it.
+- A version whose number is too long to count with (`1.0.99999999999`) is no version; it ended the command.
+- `botmaker update` run through a link to a Maven or JBang cache's jar refuses as it does for the jar itself.
+- **Studio's update on macOS goes on when the disk image does not unmount**: it is unmounted by force, and a download
+  that cannot be deleted no longer reports a finished update as failed.
+- The reports of a bot with more than 100 issues miss none when an issue changes while the list is read.
+- A bot's first commit leaves `target/` out also when the folder has a `.gitignore` that does not name it.
+- A publish that refuses a folder's `origin` names its address without the user part.
 - **A publish reads all it needs of the catalog before it commits, tags or releases anything.** An entry or a
   `catalog.json` that is there and cannot be read (written by a later version, or over 2 MB) stops it and says why; it
   counted as not listed. `unpublish`, `yank` and the advisory commands say the same.
@@ -37,11 +57,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   after 60 seconds, while the core went on with it.
 - `mcp-bridge`: a call that breaks after the core was sent it says why, and that it may have been carried out. It was
   answered as "BotMaker's core is not running", which invites a second call.
-- **`plugin check` sees a member that is still there and breaks a bot all the same**: made static, no longer static, or
+- **`plugin validate` sees a member that is still there and breaks a bot all the same**: made static, no longer static, or
   public in the last release and protected now. `removals`, `library-removals` and `plugin migrate` say it as a change.
-- `plugin check` no longer refuses a deleted override that a JDK type still declares with the same parameters,
+- `plugin validate` no longer refuses a deleted override that a JDK type still declares with the same parameters,
   `toString()` among them.
-- `plugin check` and `plugin migrate` read the last release with its own plugin package. A plugin class moved into the
+- `plugin validate` and `plugin migrate` read the last release with its own plugin package. A plugin class moved into the
   API's package hid every removal.
 - The rule `library-removals` says to write for a field names its kind, and the receiver of an instance field. Written as
   advised before, it did not pass.
@@ -49,16 +69,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   release could not be fetched.
 - `plugin migrate`, run from a repository whose plugin is one of its modules, writes, drops and restores in that module.
   It looked for the sources beside the repository's own pom and found none.
-- **`plugin check` judges a managed value as BotMaker writes it.** A class declared in several ways is tried on the one
+- **`plugin validate` judges a managed value as BotMaker writes it.** A class declared in several ways is tried on the one
   that writes the first value, and a value may start as its type's `freshCall()` or as a palette's `fills` step. Each was
   refused. An initial given to a type that only a `fills` step declares is refused, since it cannot be written.
-- `plugin check` refuses a managed value with no initial that BotMaker has nothing to start with: an enum, a `String` or
+- `plugin validate` refuses a managed value with no initial that BotMaker has nothing to start with: an enum, a `String` or
   another type no loaded plugin declares, a `Map.Entry`, or a generic type that is no container. A value of a type with no
   literal in Java, such as `BigDecimal`, is refused with an initial too, unless a plugin declares the type.
-- `plugin check` without JavaFX skips `value-types` and `managed` whenever a plugin's types or managed values need JavaFX
+- `plugin validate` without JavaFX skips `value-types` and `managed` whenever a plugin's types or managed values need JavaFX
   to load, also when a holder's own error hides it; that one blamed the plugin. Any other class it cannot load is a
   failure now, and was a skip.
-- An `assert` that fails in a plugin's palette, types, values or editors is a finding of `plugin check`. It ended the
+- An `assert` that fails in a plugin's palette, types, values or editors is a finding of `plugin validate`. It ended the
   command.
 
 ## [0.17.2] — 2026-12-23

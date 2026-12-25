@@ -159,7 +159,6 @@ public final class CatalogBuilder {
         return entries;
     }
 
-    /** A released version as a pom pins it: digits and dots, an optional {@code v}, no {@code -SNAPSHOT}. */
     /**
      * {@code plugin} with each release's {@code plugins} cut to pins a reader can trust: another plugin this
      * catalog lists, at a version {@link #VERSION} accepts. The pom is the author's, so a pin naming the plugin
@@ -178,7 +177,8 @@ public final class CatalogBuilder {
                 plugin.description(), plugin.tags(), plugin.stars(), releases, plugin.updatedAt(), plugin.formerly());
     }
 
-    static final Pattern VERSION =Pattern.compile("v?\\d+(\\.\\d+){0,3}");
+    /** A released version as a pom pins it: digits and dots, an optional {@code v}, no {@code -SNAPSHOT}. */
+    static final Pattern VERSION = Pattern.compile("v?\\d+(\\.\\d+){0,3}");
 
     /** At most this long, no control characters: a name Studio shows as a label. */
     private static final Pattern NAME = Pattern.compile("[^\\p{Cntrl}]{1,80}");

@@ -17,7 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -79,6 +81,28 @@ class GitHubFactsTest {
     void aFileOverTheLimitIsNone() {
         answers.put(ROOT + "pom.xml", new Answer(200, new byte[2 * 1024 * 1024 + 1]));
         assertEquals(Optional.empty(), facts.pom(REPO, "v1"));
+    }
+
+    /** The rest of a file over the limit is not downloaded: one that never ends would fill the memory. */
+    @Test
+    void aFileOverTheLimitIsReadNoFurther() throws Exception {
+        long all = 64L * 1024 * 1024;
+        CompletableFuture<Long> sent = new CompletableFuture<>();
+        server.createContext(ROOT + "pom.xml", exchange -> {
+            long count = 0;
+            try {
+                exchange.sendResponseHeaders(200, 0);
+                byte[] block = new byte[64 * 1024];
+                for (; count < all; count += block.length) exchange.getResponseBody().write(block);
+            } catch (IOException closed) {
+                // The reader is gone.
+            } finally {
+                sent.complete(count);
+                exchange.close();
+            }
+        });
+        assertEquals(Optional.empty(), facts.pom(REPO, "v1"));
+        assertTrue(sent.get(30, TimeUnit.SECONDS) < all, "sent whole");
     }
 
     @Test

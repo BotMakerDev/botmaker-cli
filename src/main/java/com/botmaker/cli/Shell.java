@@ -5,8 +5,6 @@ package com.botmaker.cli;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -35,13 +33,6 @@ final class Shell {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted while running " + argv[0], e);
         }
-    }
-
-    /** Same, with {@code gh} in front. */
-    static int gh(Console console, Path dir, String... args) throws IOException {
-        List<String> argv = new ArrayList<>(List.of("gh"));
-        argv.addAll(List.of(args));
-        return run(console, dir, argv.toArray(String[]::new));
     }
 
     /**

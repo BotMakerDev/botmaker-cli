@@ -7,12 +7,15 @@ import com.botmaker.cli.BotExport;
 import com.botmaker.cli.bmk.Central;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * {@link PublishHost#commands}: {@code git} in the folder and {@code gh} as the account it is signed in to, each
@@ -102,16 +105,25 @@ final class CommandHost implements PublishHost {
         return runner.read(dir, List.of("gh", "release", "view", tag, "--repo", repo)).isPresent();
     }
 
+    /** The lines by which a {@code .gitignore} leaves the build's folder out. */
+    private static final Set<String> IGNORES_BUILD = Set.of("target/", "target", "/target/", "/target");
+
     @Override
     public void firstCommit() throws Refusal {
         // The local check just built target/, and the repository is public: never commit the build.
         Path ignore = dir.resolve(".gitignore");
-        if (!Files.exists(ignore)) {
-            try {
-                runner.write(ignore, "target/\n");
-            } catch (IOException e) {
-                throw new Refusal("could not write " + ignore + ": " + e.getMessage());
+        try {
+            // Latin-1 reads any byte, and the names looked for are ASCII: only a file to add to must be UTF-8.
+            String bytes = Files.exists(ignore) ? Files.readString(ignore, StandardCharsets.ISO_8859_1) : "";
+            if (bytes.lines().map(String::strip).noneMatch(IGNORES_BUILD::contains)) {
+                String text = bytes.isEmpty() ? "" : Files.readString(ignore);
+                runner.write(ignore, text + (text.isEmpty() || text.endsWith("\n") ? "" : "\n") + "target/\n");
             }
+        } catch (CharacterCodingException e) {
+            throw new Refusal(ignore + " is not UTF-8, so the line target/ could not be added: add it yourself, and"
+                    + " publish again.");
+        } catch (IOException e) {
+            throw new Refusal("could not write " + ignore + ": " + e.getMessage());
         }
         must("could not make the first commit in " + dir + ".", List.of("git", "init", "-q", "-b", "main"),
                 List.of("git", "add", "-A"), List.of("git", "commit", "-qm", "Initial commit"));

@@ -13,8 +13,8 @@ import java.util.Optional;
 import java.util.concurrent.Callable;
 
 /**
- * {@code botmaker plugin unpublish} — opens the pull request removing {@code plugins/<id>.json}, or with
- * {@code --release} one of its releases (the only one left removes the entry). Studio stops
+ * {@code botmaker plugin unpublish} — opens the pull request removing {@code plugins/<owner>__<repo>.json}, or
+ * with {@code --release} one of its releases (the only one left removes the entry). Studio stops
  * offering the plugin; bots that pin it keep resolving it from JitPack, and the catalog drops a bot whose pom then
  * declares no listed plugin. The catalog merges a removal only when it is opened by whoever controls the entry.
  */

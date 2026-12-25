@@ -38,7 +38,7 @@ import java.util.zip.ZipFile;
  * Every {@link Check}, run once, over a {@link PluginSubject}.
  *
  * <p><b>This class is the reason {@code botmaker-cli}'s main artifact is a library.</b> It has two callers
- * in two repositories — the author's {@code botmaker validate} and the plugin registry's CI on a pull
+ * in two repositories — the author's {@code botmaker plugin validate} and the plugin registry's CI on a pull
  * request — and they must reach the same verdict, because a submission that fails for a reason its author
  * could not have seen coming is exactly the experience the gate exists to prevent. So: no printing, no
  * {@code System.exit}, no process spawned, no network. Everything that resolves a coordinate or reads a
@@ -136,11 +136,11 @@ public final class PluginValidator {
                         found.stream().map(p -> p.coordinate().toString()).toList())));
                 results.add(checkDeclared(found, opened.failures(), subject));
                 results.add(checkHolders(plugins, judged, javafx));
-                results.add(checkPalette(plugins));
+                results.add(checkPalette(plugins, judged));
                 Declared declared = Declared.read(plugins, judged, javafx);
                 results.add(TypesCheck.run(declared));
                 results.add(ManagedCheck.run(declared));
-                results.add(checkEditors(plugins, javafx));
+                results.add(checkEditors(plugins, judged, javafx));
                 results.add(checkPickers(plugins, judged, javafx));
             }
         }
@@ -287,11 +287,13 @@ public final class PluginValidator {
     // 4 — palette
     // -------------------------------------------------------------------------------------------------
 
-    private static CheckResult checkPalette(List<StudioPlugin> plugins) {
+    /** The judged plugins' palettes; another plugin's on the classpath is its own entry's to answer for. */
+    private static CheckResult checkPalette(List<StudioPlugin> plugins, Set<StudioPlugin> judged) {
         List<String> problems = new ArrayList<>();
         int facades = 0;
         int members = 0;
         for (StudioPlugin plugin : plugins) {
+            if (!judged.contains(plugin)) continue;
             Asked<PaletteCatalog> asked = Asked.of(plugin::catalog);
             if (asked.failed()) {
                 problems.add(safeId(plugin) + "#catalog() threw " + asked.threw());
@@ -367,17 +369,20 @@ public final class PluginValidator {
      *
      * <p>The half that is checked is the half that decides <em>which</em> editor a slot gets, and a
      * predicate that throws takes down every editor after it in the merge. The half that is not is seen the
-     * first time anybody clicks the slot — which is what {@code botmaker run} is for.
+     * first time anybody clicks the slot — which is what {@code botmaker plugin run} is for.
+     *
+     * <p>Only the judged plugins' editors: another plugin's is its own entry's to answer for.
      */
-    private static CheckResult checkEditors(List<StudioPlugin> plugins, boolean javafx) {
+    private static CheckResult checkEditors(List<StudioPlugin> plugins, Set<StudioPlugin> judged, boolean javafx) {
         if (!javafx) {
             return CheckResult.skip(Check.EDITORS, "no JavaFX on this classpath, so a plugin's editor list"
-                    + " cannot even be linked. Run `botmaker run` to see the editors draw, or put"
+                    + " cannot even be linked. Run `botmaker plugin run` to see the editors draw, or put"
                     + " javafx-controls on the classpath to check the predicates here");
         }
         List<String> problems = new ArrayList<>();
         int editors = 0;
         for (StudioPlugin plugin : plugins) {
+            if (!judged.contains(plugin)) continue;
             Asked<List<SlotEditor>> asked = Asked.of(plugin::slotEditors);
             if (asked.failed()) {
                 problems.add(safeId(plugin) + "#slotEditors() threw " + asked.threw());
@@ -529,7 +534,7 @@ public final class PluginValidator {
                     + " compiles against, since a bot writes the contract's @Param and the plugin's managed"
                     + " marker");
         }
-        Poms.Dependency toolkit = Poms.find(declared, CONTRACT_GROUP, TOOLKIT_ARTIFACT).orElse(null);
+        Poms.Dependency toolkit = toolkit(declared);
         if (toolkit != null && "provided".equals(toolkit.scope())) {
             problems.add(TOOLKIT_ARTIFACT + " is declared `provided`; it must not be. The toolkit is resolved"
                     + " onto the PLUGIN's classloader — the host does not have one to provide, because"
@@ -539,6 +544,12 @@ public final class PluginValidator {
                 ? CheckResult.pass(Check.POM_SCOPES, "contract " + scope(contract)
                         + (toolkit == null ? ", no toolkit" : ", toolkit " + scope(toolkit)))
                 : CheckResult.fail(Check.POM_SCOPES, problems);
+    }
+
+    /** The toolkit the pom declares, under the groupId of today or the one before 2026-10-05; null when neither. */
+    private static Poms.Dependency toolkit(List<Poms.Dependency> declared) {
+        return Poms.find(declared, CONTRACT_GROUP, TOOLKIT_ARTIFACT)
+                .or(() -> Poms.find(declared, RETIRED_CONTRACT_GROUP, TOOLKIT_ARTIFACT)).orElse(null);
     }
 
     /** A dependency's scope as Maven reads it: an absent {@code <scope>} is {@code compile}. */
@@ -583,7 +594,7 @@ public final class PluginValidator {
         } catch (Exception e) {
             return CheckResult.fail(Check.PLUGIN_DEPS, "cannot read " + subject.pom() + ": " + e.getMessage());
         }
-        Poms.Dependency toolkit = Poms.find(declared, CONTRACT_GROUP, TOOLKIT_ARTIFACT).orElse(null);
+        Poms.Dependency toolkit = toolkit(declared);
         if (toolkit == null) {
             return CheckResult.pass(Check.PLUGIN_DEPS, "no toolkit to be optional");
         }

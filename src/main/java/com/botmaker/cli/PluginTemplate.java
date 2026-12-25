@@ -117,6 +117,11 @@ final class PluginTemplate {
     record Answers(String groupId, String artifactId, String version, String javaPackage,
                    String pluginName, String classPrefix, boolean minimal, Optional<String> parentVersion) {
         Answers {
+            // A folder, a pom's artifactId and a repository on GitHub are named by it.
+            if (!NewPlugin.NAME.matcher(artifactId).matches()) {
+                throw new IllegalArgumentException("not a repository name (letters, digits, '.', '_' and '-', the first"
+                        + " a letter or a digit): " + artifactId);
+            }
             if (!SourceVersion.isName(javaPackage)) {
                 throw new IllegalArgumentException("not a Java package name: " + javaPackage);
             }

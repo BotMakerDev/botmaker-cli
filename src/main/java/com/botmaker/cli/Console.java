@@ -55,7 +55,7 @@ public final class Console {
     /**
      * The validation report: one line per check, then every detail indented under it.
      *
-     * <p>All seven are always printed, passes included. A report that listed only failures would leave an
+     * <p>Every check is always printed, passes included. A report that listed only failures would leave an
      * author unable to tell a check that passed from one that never ran, and {@link Status#SKIP} is a real
      * outcome here — the editors check skips without JavaFX, and the registry-collision half of two checks
      * cannot be asked at all outside the registry's own CI.

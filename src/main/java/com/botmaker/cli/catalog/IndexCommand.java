@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 /**
  * index.yml's one step: {@code catalog.json} from the checkout at {@code <root>}.
  *
- * <p>It runs no entry's code: GitHub's facts through the API, each pom at its tag read as data ({@link PomFacts}),
+ * <p>It runs no entry's code: GitHub's facts through the API, each pom at its pinned commit read as data ({@link PomFacts}),
  * then {@link CatalogBuilder}, which checks every derived value again. The file is rewritten only when its content
  * changed, so the workflow commits only then. A failed GitHub request stops the run with exit {@code 1} and writes
  * nothing, rather than unlisting what it could not see.

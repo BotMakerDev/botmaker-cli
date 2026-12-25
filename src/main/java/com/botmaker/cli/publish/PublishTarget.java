@@ -47,8 +47,9 @@ public record PublishTarget(Path dir, EntryPath.Kind kind, String repo, boolean 
         }
         Optional<String> origin = fresh ? Optional.empty() : host.remoteUrl();
         if (origin.isPresent()) {
-            String repo = slugOf(origin.get()).orElseThrow(() -> new Refusal("origin is " + origin.get()
-                    + ", not a GitHub repository; the catalog lists repositories on GitHub."));
+            // The address without its user part, which may hold a credential: the message may be pasted anywhere.
+            String repo = slugOf(origin.get()).orElseThrow(() -> new Refusal("origin is "
+                    + origin.get().replaceFirst("://[^/]*@", "://") + ", not a GitHub repository; the catalog lists repositories on GitHub."));
             if (named.isPresent() && !named.get().equalsIgnoreCase(repo)) {
                 throw new Refusal("this folder's origin is " + repo + ", and --repo names " + named.get()
                         + ". Drop --repo, or point origin at " + named.get() + " if that is where it lives.");

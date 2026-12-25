@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.publish;
 
+import com.botmaker.cli.TempFolder;
 import com.botmaker.cli.catalog.Advisory;
 import com.botmaker.cli.catalog.ApprovedRelease;
 import com.botmaker.cli.catalog.BotEntry;
@@ -253,12 +254,16 @@ public final class CatalogPr {
      */
     static Optional<String> open(Change change, String login, StepRunner runner, Listener listener)
             throws Refusal {
-        Path work;
-        try {
-            work = Files.createTempDirectory("botmaker-catalog-pr");
+        try (TempFolder work = TempFolder.create("botmaker-catalog-pr")) {
+            return open(change, login, runner, listener, work.path());
         } catch (IOException e) {
             throw new Refusal("could not make a folder to clone the catalog in: " + e.getMessage());
         }
+    }
+
+    /** {@link #open(Change, String, StepRunner, Listener)}, the catalog cloned in {@code work}. */
+    private static Optional<String> open(Change change, String login, StepRunner runner, Listener listener, Path work)
+            throws Refusal {
         boolean push = runner.read(work, List.of("gh", "api", "repos/" + REPO, "--jq", ".permissions.push"))
                 .orElse("").equals("true");
         Path clone = work.resolve(CLONE);

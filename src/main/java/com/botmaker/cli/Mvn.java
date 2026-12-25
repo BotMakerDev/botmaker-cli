@@ -69,11 +69,22 @@ public final class Mvn {
     }
 
     /**
-     * Runs Maven on a project nobody vetted (the catalog's bot check): the system Maven, never a wrapper the
-     * project ships; an environment holding only {@link #UNTRUSTED_ENV} and an empty HOME, so no token reaches the
-     * project's build plugins; at most {@code timeout}, then killed with every process it started.
+     * {@link #runUntrusted(Path, Path, Duration, String...)} with an empty home of its own, deleted when it ends.
      */
     public Result runUntrusted(Path dir, Duration timeout, String... goals) throws IOException {
+        try (TempFolder home = TempFolder.create("untrusted-home")) {
+            return runUntrusted(dir, home.path(), timeout, goals);
+        }
+    }
+
+    /**
+     * Runs Maven on a project nobody vetted (the catalog's bot check): the system Maven, never a wrapper the
+     * project ships; an environment holding only {@link #UNTRUSTED_ENV} and {@code home} for HOME, so no token reaches
+     * the project's build plugins; at most {@code timeout}, then killed with every process it started.
+     *
+     * @param home an empty folder, where the build's local repository is; the caller deletes it
+     */
+    public Result runUntrusted(Path dir, Path home, Duration timeout, String... goals) throws IOException {
         List<String> command = new ArrayList<>(List.of(systemExecutable(), "-B"));
         command.addAll(List.of(goals));
         console.step("$ " + String.join(" ", command));
@@ -83,7 +94,7 @@ public final class Mvn {
         Map<String, String> env = builder.environment();
         env.keySet().retainAll(UNTRUSTED_ENV);
         // A HOME of its own: the real one holds gh's hosts.yml, ~/.m2/settings.xml and ~/.ssh.
-        env.put("HOME", Files.createTempDirectory("catalog-home").toString());
+        env.put("HOME", home.toString());
         Process process = builder.start();
         try {
             if (!process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {

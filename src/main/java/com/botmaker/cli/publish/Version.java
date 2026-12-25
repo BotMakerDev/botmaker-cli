@@ -30,8 +30,12 @@ public record Version(int major, int minor, int patch) implements Comparable<Ver
         if (!m.matches()) {
             return Optional.empty();
         }
-        return Optional.of(new Version(
-                Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))));
+        try {
+            return Optional.of(new Version(
+                    Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))));
+        } catch (NumberFormatException tooLarge) {
+            return Optional.empty();
+        }
     }
 
     /** The bump: major zeroes the two below it, minor zeroes the patch. */

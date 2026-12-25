@@ -19,6 +19,7 @@ import org.junit.jupiter.api.function.Executable;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -365,6 +366,20 @@ class CatalogPrTest {
         runner.openPullRequests = "[" + stranger + "]";
         assertEquals(Optional.of(FakeRunner.PR_URL), CatalogPr.open(change, "somedev", runner, FakeRunner.QUIET),
                 "the author's own is opened");
+    }
+
+    @Test
+    void theCatalogsCloneIsDeletedOnceThePullRequestIsOpenOrRefused() throws Refusal {
+        CatalogPr.Change change = CatalogPr.Change.remove(EntryPath.parse("bots/somedev__firestone.json")
+                .orElseThrow(), "test");
+        FakeRunner runner = new FakeRunner(new FakeFacts());
+        CatalogPr.open(change, "somedev", runner, FakeRunner.QUIET);
+        runner.failing.add(List.of("gh", "repo", "clone"));
+        assertThrows(Refusal.class, () -> CatalogPr.open(change, "somedev", runner, FakeRunner.QUIET));
+
+        List<Path> work = runner.folders.stream().filter(p -> p.toString().contains("botmaker-catalog-pr")).toList();
+        assertTrue(work.size() >= 2, runner.folders.toString());
+        assertTrue(work.stream().noneMatch(Files::exists), work.toString());
     }
 
     /** The catalog merges an admin's removal, also of an entry whose name is another repository's by now. */

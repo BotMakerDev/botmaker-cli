@@ -3,9 +3,6 @@
 
 package com.botmaker.cli.catalog;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -82,9 +79,5 @@ public record DerivedFacts(Map<String, Map<String, PluginFacts>> plugins,
     /** The plugins bot {@code repo} declares at {@code tag}, or {@code null}. */
     List<Pin> bot(String repo, String tag) {
         return botPlugins.getOrDefault(repo, Map.of()).get(tag);
-    }
-
-    public static DerivedFacts read(Path file) throws IOException {
-        return CatalogJson.strict().readValue(Files.readString(file), DerivedFacts.class);
     }
 }

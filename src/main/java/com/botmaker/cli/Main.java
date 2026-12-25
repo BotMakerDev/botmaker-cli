@@ -18,9 +18,10 @@ import java.util.concurrent.Callable;
 /**
  * {@code botmaker} — the entry point.
  *
- * <p><b>Two nouns and two verbs.</b> {@link PluginCommand} and {@link BotCommand} are the two things a
- * person creates here, each with its own {@code new} and {@code publish}; {@link DoctorCommand} and
- * {@link CompletionCommand} are about the tool itself and belong to neither.
+ * <p><b>Nouns first.</b> {@link PluginCommand} and {@link BotCommand} are the two things a person creates here, each
+ * with its own {@code new} and {@code publish}; {@link CoreCommand} and {@link StudioCommand} are the programs that run
+ * them. What is about the tool itself ({@link DoctorCommand}, {@link UpdateCommand}, {@link CompletionCommand}) is a
+ * verb of its own.
  *
  * <p>The shape of the plugin verb set is the argument for the tool existing at all: {@code new} and
  * {@code publish} are the two ends of a plugin's life, and {@code validate} and {@code run} are the loop in
@@ -51,8 +52,8 @@ import java.util.concurrent.Callable;
 @Command(
         name = "botmaker",
         header = "The BotMaker command.",
-        description = "Two nouns: `plugin` is what extends Studio, `bot` is what you build with it. "
-                + "Each can be created, tried and published.",
+        description = "`plugin` is what extends Studio, `bot` is what you build with it: each can be created, tried "
+                + "and published. The other commands run them, or look after this tool.",
         mixinStandardHelpOptions = true,
         versionProvider = Main.ManifestVersion.class,
         synopsisSubcommandLabel = "<command>",
@@ -84,9 +85,13 @@ public final class Main implements Callable<Integer> {
 
     static int run(String[] argv) {
         Main main = new Main();
-        return new CommandLine(main)
-                .setExecutionExceptionHandler(main.exceptions())
-                .execute(argv);
+        try {
+            return new CommandLine(main)
+                    .setExecutionExceptionHandler(main.exceptions())
+                    .execute(argv);
+        } finally {
+            if (main.subjects != null) main.subjects.close();
+        }
     }
 
     /** No verb: the usage text, and exit 2 — a bare invocation is a command line that said nothing. */

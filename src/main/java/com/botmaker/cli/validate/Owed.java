@@ -182,7 +182,7 @@ public record Owed(LastRelease last, String pluginClass, List<Item> items, List<
         State state;
         String why = "";
         if (element.dropped()) state = State.DROPPED;
-        else if (coverage.rules().contains(MigrationCheck.Coverage.named(element))) state = State.RULE;
+        else if (coverage.ruled(element)) state = State.RULE;
         else if (body.filter(OwnBody::serves).isPresent()) state = State.OWN_BODY;
         else if (coverage.covered(element)) state = State.WITH_TYPE;
         else {

@@ -316,7 +316,16 @@ public final class StudioUpdate {
             keep = outcome instanceof Outcome.Started;   // the installer still reads it
             return outcome;
         } finally {
-            if (!keep) delete(dir);
+            if (!keep) deleteQuietly(dir);
+        }
+    }
+
+    /** Deletes {@code path}; what cannot be deleted stays, since the update's own outcome is what is reported. */
+    private static void deleteQuietly(Path path) {
+        try {
+            delete(path);
+        } catch (IOException | RuntimeException left) {
+            // A download left behind: from a day later on, sweepStale tries its folder again at each update.
         }
     }
 
@@ -341,7 +350,7 @@ public final class StudioUpdate {
                     }
                     move(part, target);   // the running AppImage keeps its own copy until it is closed
                 } finally {
-                    Files.deleteIfExists(part);
+                    deleteQuietly(part);
                 }
             }
             case StudioInstall.Msi ignored -> {
@@ -376,7 +385,7 @@ public final class StudioUpdate {
             run(List.of("ditto", mount.resolve(LAUNCHER + ".app").toString(), staged.toString()),
                     "The app could not be copied out of the dmg");
         } finally {
-            host.run(List.of("hdiutil", "detach", "-quiet", mount.toString()));
+            detach(mount);
         }
         delete(old);
         if (caller == Caller.STUDIO) {
@@ -402,6 +411,24 @@ public final class StudioUpdate {
         return true;
     }
 
+    /**
+     * Unmounts {@code mount}, by force when something still reads it (Spotlight, a virus scanner). It never throws:
+     * the app is copied by then, and a dmg left mounted does not undo that.
+     */
+    private void detach(Path mount) {
+        if (!succeeds(List.of("hdiutil", "detach", "-quiet", mount.toString()))) {
+            succeeds(List.of("hdiutil", "detach", "-force", "-quiet", mount.toString()));
+        }
+    }
+
+    private boolean succeeds(List<String> argv) {
+        try {
+            return host.run(argv) == 0;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** The package manager of {@code format}'s packages: dnf, apt-get. */
     private static String manager(StudioInstall.Format format) {
         return format == StudioInstall.Format.RPM ? "dnf" : "apt-get";
@@ -413,7 +440,7 @@ public final class StudioUpdate {
         long dayAgo = System.currentTimeMillis() - 24 * 60 * 60 * 1000L;
         try (Stream<Path> dirs = Files.list(tmp)) {
             for (Path dir : dirs.filter(d -> d.getFileName().toString().startsWith("botmaker-studio-update")).toList()) {
-                if (Files.getLastModifiedTime(dir).toMillis() < dayAgo) delete(dir);
+                if (Files.getLastModifiedTime(dir).toMillis() < dayAgo) deleteQuietly(dir);
             }
         } catch (IOException | RuntimeException ignored) {
             // A folder left in the temporary folder.

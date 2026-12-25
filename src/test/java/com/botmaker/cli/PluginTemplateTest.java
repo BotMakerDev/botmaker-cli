@@ -297,6 +297,14 @@ class PluginTemplateTest {
     }
 
     @Test
+    void a_name_that_is_no_repository_name_is_refused() {
+        for (String name : new String[]{"my plugin", "sub/thing", "..", ""}) {
+            assertThrows(IllegalArgumentException.class, () -> new PluginTemplate.Answers("com.acme", name,
+                    "0.1.0", PACKAGE, "Discord", "Discord", false, Optional.empty()), name);
+        }
+    }
+
+    @Test
     void a_class_prefix_that_is_not_a_class_name_is_refused() {
         for (String prefix : new String[]{"", "demo", "Two Words", "My-Plugin"}) {
             assertThrows(IllegalArgumentException.class, () -> new PluginTemplate.Answers("com.acme", "demo",

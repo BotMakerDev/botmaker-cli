@@ -1,7 +1,7 @@
 # Publishing from the folder: the version, the order of the steps, and why none of it is the pom's `<version>`
 
 > **2026-10-24:** `plugin publish` and `bot publish` are one library, `com.botmaker.cli.publish` (`Publish`), which
-> Studio's Publish and the release library call too. The author runs `botmaker plugin|bot publish
+> Studio's Publish and sluice's release of a plugin call too. The author runs `botmaker plugin|bot publish
 > [patch|minor|major]` in the folder and names nothing; spec `docs/superpowers/specs/2026-10-24-easy-publish-design.md`
 > in the umbrella. Until 2026-10-23 the entry was `{id, repo, tag}` with `--repo` required and the newest tag taken
 > as is; until 2026-10-24 a missing `--repo` meant a dry run.
@@ -25,7 +25,7 @@
    here.
 4. **Release**: `HEAD` pushed, the tag made and pushed, `gh release create` as the signed-in user. Each part is
    skipped when done, so a re-run after a failure finishes it instead of bumping again.
-5. **A plugin waits for JitPack** (`Jitpack.waitFor` by coordinate, the release library's poll). A build JitPack
+5. **A plugin waits for JitPack** (`Jitpack.waitFor` by coordinate). A build JitPack
    ran `Error` stops the run with its log's URL and opens nothing: that tag stays broken, the next version repairs
    it. Then `PluginValidator` on the jar Maven resolves (`Checks.published`), the subject `validate.yml` builds.
    **A bot attaches its `.bmk`** (2026-10-25): `PublishHost.bmk` writes `HEAD` at the tag (the cli's with
@@ -49,10 +49,8 @@ Rule 4, at step 3 and in step 6's `checkEntry`, has the catalog's own exception:
 signed-in account's id, `gh api user`) may change any entry (2026-10-24). A release the Actions bot made in an
 organisation's repository is otherwise nobody's to list.
 
-`Publish.listRelease` is the release library's entry (`ReleaseListing`, `release-library.md`): a tag the release
-just pushed, listed only when `catalog.json` lists a plugin of the repository, once its GitHub Release is out.
-`Checks.LEFT_TO_THE_CATALOG` is for a host that loads no plugin (the dashboard): it checks no jar, the known entry
-path stands, and it refuses to publish a new version.
+A release sluice made is listed by the same command: its config runs `botmaker plugin publish --tag <tag>` in the
+plugin's folder once the tag's GitHub Release is out.
 
 `Publish` prints nothing: progress goes to a `Listener`, every side effect through a `PublishHost`, and a refusal is
 the `Outcome` it returns. **The host is the port (2026-10-24)**: the folder's git questions (`head`, tags, `clean`,

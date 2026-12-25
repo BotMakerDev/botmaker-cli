@@ -270,7 +270,8 @@ public final class EntryGate {
 
     /**
      * Which rules one run checks. validate.yml runs {@link #RULES} with its token and {@link #KIND} in a later step
-     * without one, since a plugin's constructor runs in this JVM; the author's own run checks {@link #ALL}.
+     * without one, since it runs the entry's own code (a bot's build, a plugin's constructor); the author's own run
+     * checks {@link #ALL}.
      */
     enum Part {
         ALL, RULES, KIND;
@@ -358,7 +359,7 @@ public final class EntryGate {
         }
         if (request.changed().size() != 1) {
             return List.of(Finding.error(String.join(", ", request.changed()), "a pull request changes exactly one"
-                    + " entry file, bots/<owner>__<repo>.json or plugins/<id>.json; this one changes "
+                    + " entry file, bots/<owner>__<repo>.json or plugins/<owner>__<repo>.json; this one changes "
                     + request.changed().size() + " paths."));
         }
         String path = request.changed().getFirst();
@@ -372,7 +373,7 @@ public final class EntryGate {
         Optional<EntryPath> named = EntryPath.parse(path);
         if (named.isEmpty() && !path.equals(Publishers.FILE)) {
             return List.of(Finding.error(path, "not an entry path: a pull request changes one"
-                    + " bots/<owner>__<repo>.json or plugins/<id>.json, nothing else."));
+                    + " bots/<owner>__<repo>.json or plugins/<owner>__<repo>.json, nothing else."));
         }
         if (request.base().isEmpty()) {
             return List.of(Finding.error(path, "the check ran without --base, so whose entry this was cannot be"
@@ -798,12 +799,13 @@ public final class EntryGate {
             }
             Optional<Catalog> catalog = Catalog.read(request.head().resolve(Catalog.FILE));
             Mvn mvn = new Mvn(console);
-            return switch (entry) {
-                case BotEntry bot -> BotChecks.checkRelease(bot.repo(), release, path, pluginRepos(catalog), catalog,
-                        facts, mvn);
-                case PluginEntry plugin -> PluginChecks.check(plugin, release, path, facts,
-                        new Subjects(console, mvn));
-            };
+            try (Subjects subjects = new Subjects(console, mvn)) {
+                return switch (entry) {
+                    case BotEntry bot -> BotChecks.checkRelease(bot.repo(), release, path, pluginRepos(catalog),
+                            catalog, facts, mvn);
+                    case PluginEntry plugin -> PluginChecks.check(plugin, release, path, facts, subjects);
+                };
+            }
         } catch (Refused e) {
             return List.of(Finding.error(path, e.getMessage()));
         } catch (IOException | IllegalArgumentException e) {

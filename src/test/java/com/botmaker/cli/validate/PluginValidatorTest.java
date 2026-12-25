@@ -497,6 +497,40 @@ class PluginValidatorTest {
         assertTrue(migrations.detail().getFirst().startsWith("4 element(s)"), migrations.detail()::toString);
     }
 
+    /** A rule names its owner as far as it writes it: {@code A.Item}'s is not {@code B.Item}'s. */
+    @Test
+    void a_rule_covers_the_nested_type_it_names_and_no_other_of_that_name(@TempDir Path dir) throws IOException {
+        String holder = """
+                package p;
+                public final class A {
+                    private A() { }
+                    public static class Item {
+                        private static String said(String who) { return who; }
+                        @Deprecated(forRemoval = true) public static String old(String who) { return said(who); }
+                    }
+                }
+                """;
+        String rule = """
+                package p;
+                import com.botmaker.plugin.api.meta.Migrate;
+                public final class Migrations {
+                    @Migrate(A.Item.class) static String old(String who) { return who; }
+                    // more
+                }
+                """;
+        String other = holder.replace("class A ", "class B ").replace("private A()", "private B()");
+        CheckResult one = result(PluginValidator.validate(apart(dir, GOOD_API, holder, other, rule)),
+                Check.MIGRATIONS);
+        assertEquals(Status.FAIL, one.status(), one::toString);
+        assertEquals(1, one.detail().size(), one.detail()::toString);
+        assertTrue(one.detail().getFirst().startsWith("p.B.Item#old(String)"), one.detail()::toString);
+
+        CheckResult both = result(PluginValidator.validate(apart(dir.resolve("both"), GOOD_API, holder, other,
+                rule.replace("// more", "@Migrate(name = \"p.B$Item\") static String old(@Migrate.Self Api self,"
+                        + " java.lang.String who) { return who; }"))), Check.MIGRATIONS);
+        assertEquals(Status.PASS, both.status(), both.detail()::toString);
+    }
+
     @Test
     void a_rule_for_each_deprecated_element_passes(@TempDir Path dir) throws IOException {
         CheckResult migrations = result(PluginValidator.validate(
@@ -1678,6 +1712,39 @@ class PluginValidatorTest {
         assertEquals(Status.PASS, result(PluginValidator.validate(subject), Check.TYPES).status());
     }
 
+    /** Its palette and its editors are its own entry's to answer for too. */
+    @Test
+    void a_plugin_that_is_not_judged_is_not_asked_for_its_palette_or_editors(@TempDir Path dir) throws IOException {
+        Path classes = compile(dir, """
+                package p;
+                import com.botmaker.plugin.api.DeclaredPlugin;
+                import com.botmaker.plugin.api.EditorHolder;
+                import com.botmaker.plugin.api.PaletteHolder;
+                import com.botmaker.plugin.api.StudioPlugin;
+                import com.botmaker.plugin.api.palette.PaletteSteps;
+                import com.botmaker.plugin.api.slot.SlotEditor;
+                import java.util.List;
+                public final class GoodPlugin extends DeclaredPlugin {
+                    public GoodPlugin() {
+                        super(StudioPlugin.declare().palette(Palette.class).editors(Editors.class));
+                    }
+                    public static final class Palette implements PaletteHolder {
+                        @Override public PaletteSteps palette() { throw new IllegalStateException("palette"); }
+                    }
+                    public static final class Editors implements EditorHolder {
+                        @Override public List<SlotEditor> editors() { throw new IllegalStateException("editors"); }
+                    }
+                }
+                """);
+        PluginSubject judged = PluginSubject.local(declare(classes, "p.GoodPlugin"), null);
+        PluginSubject other = judged.about(new PluginCoordinate("com.example", "someone-else"));
+        for (Check check : List.of(Check.PALETTE, Check.EDITORS)) {
+            assertEquals(Status.FAIL, result(PluginValidator.validate(judged, true), check).status(), check::toString);
+            CheckResult unasked = result(PluginValidator.validate(other, true), check);
+            assertEquals(Status.PASS, unasked.status(), unasked.detail()::toString);
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------
     // pom scopes
     // ------------------------------------------------------------------------------------------------
@@ -1769,6 +1836,18 @@ class PluginValidatorTest {
         assertTrue(deps.detail().getFirst().contains("optional"), deps.detail()::toString);
         // And the scope check is unmoved by it — the two ask different questions of the same element.
         assertEquals(Status.PASS, result(results, Check.POM_SCOPES).status());
+    }
+
+    /** The toolkit under the groupId it had until 2026-10-05 is the toolkit, held to the same two rules. */
+    @Test
+    void a_toolkit_of_the_retired_group_is_held_to_the_same_rules(@TempDir Path dir) throws IOException {
+        String retired = GOOD_POM.replaceAll("com\\.github\\.BotMakerDev(</groupId>\\s*"
+                + "<artifactId>botmaker-plugin-toolkit</artifactId>)", "com.github.LiQiyeDev$1<scope>provided</scope>"
+                + "<optional>true</optional>");
+        assertTrue(retired.contains("LiQiyeDev"), retired);
+        List<CheckResult> results = PluginValidator.validate(subject(dir, retired));
+        assertEquals(Status.FAIL, result(results, Check.POM_SCOPES).status(), () -> render(results));
+        assertEquals(Status.FAIL, result(results, Check.PLUGIN_DEPS).status(), () -> render(results));
     }
 
     /** A plugin that uses no toolkit widget has nothing here to get wrong. */

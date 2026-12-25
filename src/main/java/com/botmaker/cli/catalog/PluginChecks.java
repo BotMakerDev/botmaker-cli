@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.catalog;
 
+import com.botmaker.cli.Sha256;
 import com.botmaker.cli.Subjects;
 import com.botmaker.cli.validate.Check;
 import com.botmaker.cli.validate.CheckResult;
@@ -12,13 +13,10 @@ import com.botmaker.cli.validate.Status;
 import com.botmaker.plugin.host.PluginCoordinate;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,7 +29,8 @@ import java.util.Optional;
  *   <li>JitPack serves the coordinate at {@code tag}, and its jar and pom hash to the release's pins.</li>
  * </ol>
  *
- * <p>The plugin's constructor runs here, acceptable only because validate.yml holds no secret.
+ * <p>The plugin's constructor runs in a process of its own ({@link ValidatorProcess}), so it cannot end the check. It
+ * is still the plugin's code on this machine, acceptable only because this step of validate.yml holds no secret.
  */
 public final class PluginChecks {
 
@@ -59,7 +58,17 @@ public final class PluginChecks {
         List<Finding> resolved = resolvedFindings(path, coordinate, release, subject.classpath());
         if (!resolved.isEmpty()) return resolved;
         // DECLARED, told the entry's coordinate, refuses a jar whose pom declares another plugin.
-        List<CheckResult> results = PluginValidator.validate(subject);
+        return judged(path, subject, ValidatorProcess.LIMIT);
+    }
+
+    /** Rule 6: {@link PluginValidator}'s checks on {@code subject}, in a process of their own of at most {@code limit}. */
+    static List<Finding> judged(String path, PluginSubject subject, Duration limit) throws IOException {
+        List<CheckResult> results;
+        try {
+            results = ValidatorProcess.validate(subject, limit);
+        } catch (ValidatorProcess.NoReport e) {
+            return List.of(Finding.error(path, "the plugin checks did not finish: " + e.getMessage() + "."));
+        }
         if (!PluginValidator.passed(results)) {
             return List.of(Finding.error(path, "the plugin checks fail: " + String.join(", ", results.stream()
                     .filter(CheckResult::failed).map(r -> r.check().id() + " (" + String.join("; ", r.detail()) + ")").toList())));
@@ -117,23 +126,12 @@ public final class PluginChecks {
         for (EntryFacts.Artifact kind : EntryFacts.Artifact.values()) {
             Path file = jar.get().resolveSibling(stem + "." + kind.extension());
             String pinned = kind == EntryFacts.Artifact.JAR ? release.jarSha256() : release.pomSha256();
-            String actual = Files.isRegularFile(file) ? sha256(file) : "nothing";
+            String actual = Files.isRegularFile(file) ? Sha256.of(file) : "nothing";
             if (!actual.equals(pinned)) {
                 findings.add(Finding.error(path, "the " + kind.extension() + " Maven resolved for " + coordinate + ":"
                         + release.tag() + " hashes to " + actual + ", not the pinned " + pinned + "."));
             }
         }
         return findings;
-    }
-
-    static String sha256(Path file) throws IOException {
-        try (InputStream in = Files.newInputStream(file)) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[64 * 1024];
-            for (int n; (n = in.read(buffer)) > 0; ) digest.update(buffer, 0, n);
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("no SHA-256 in this JDK", e);
-        }
     }
 }
