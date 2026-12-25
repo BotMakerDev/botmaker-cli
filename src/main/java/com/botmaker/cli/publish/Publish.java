@@ -268,10 +268,19 @@ public final class Publish {
 
     /**
      * The catalog's rule on a new entry's name before anything is tagged (2026-12-25): it is none another listing had
-     * formerly, unless both are one repository. A repository {@code toCreate} is not asked for: {@link GitHubFacts}
+     * formerly or holds for another repository, unless both are one repository. A repository {@code toCreate} is not asked for: {@link GitHubFacts}
      * would keep the answer "none".
      */
     private void formerName(String repo, boolean toCreate) throws Refusal {
+        for (String path : List.of(EntryPath.bot(repo), EntryPath.plugin(repo))) {
+            Optional<Entry> held = EntryPath.parse(path).flatMap(catalog::listed);
+            if (held.isPresent() && (toCreate ? held.get().repositoryId() != 0
+                    : EntryGate.isAnotherRepository(held.get(), facts))) {
+                throw new Refusal("the catalog lists another repository at " + repo + " (repository id "
+                        + held.get().repositoryId() + "), and only an admin lists this one under that name."
+                        + " Nothing was published.");
+            }
+        }
         Optional<Catalog> index = catalog.catalog();
         if (index.isEmpty()) return;
         List<String> holders = Stream.concat(

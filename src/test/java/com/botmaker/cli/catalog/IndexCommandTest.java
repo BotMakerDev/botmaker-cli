@@ -97,6 +97,22 @@ class IndexCommandTest {
         assertTrue(said.getFirst().startsWith("not moved") && said.getFirst().contains("third/other"), said.toString());
     }
 
+    @Test
+    void aMoveOntoANameTheCatalogListsForAnotherRepositoryIsLeft() throws IOException {
+        entry(THING);
+        BotEntry bot = new BotEntry("newdev/thing2", List.of(FakeFacts.botRelease("v1")), false, List.of(), 777, 7);
+        Files.createDirectories(dir.resolve("bots"));
+        Files.writeString(dir.resolve(EntryPath.of(bot)), FakeFacts.json(bot));
+        FakeFacts facts = new FakeFacts().repo("somedev/thing", 2, "newdev/thing2", "", null)
+                .repo("newdev/thing2", 2, "newdev/thing2", "", null);
+        List<String> said = new ArrayList<>();
+
+        IndexCommand.write(dir, facts, "2026-11-21T18:00:00Z", said::add);
+
+        assertTrue(Files.exists(dir.resolve("plugins/somedev__thing.json")), "left for the admin");
+        assertTrue(said.stream().anyMatch(s -> s.startsWith("not moved: somedev/thing")), said.toString());
+    }
+
     /** A repository renamed back to a name it had, listed as a bot and as a plugin: neither stands in the other's way. */
     @Test
     void anotherEntryOfTheSameRepositoryHoldsNoMoveBack() throws IOException {

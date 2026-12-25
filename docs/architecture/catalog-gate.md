@@ -46,7 +46,8 @@ that only a move changes `ownerId`, and nothing changes `repositoryId`.
 
 - When GitHub has another repository at an entry's name, `EntryGate` refuses its releases, yanks and removals, and
   `IndexCommand` leaves the entry out and says so. An admin may still yank or remove. No release is approved.
-- A new entry, or a move, takes no name in another entry's `formerly`, ignoring case, unless an admin opens it. Two
+- A new entry, or a move, takes no name in another entry's `formerly`, ignoring case, nor one an entry of either kind
+  holds for another repository than the one there now, unless an admin opens it. Two
   entries of one repository (a bot and a plugin, or a rename back) do not stand in each other's way.
 - An entry with neither number is one listed before this. It is checked by name as before; a create is warned about,
   and each index run names those left. The user fills them in by hand, straight on the catalog's `main`: the check

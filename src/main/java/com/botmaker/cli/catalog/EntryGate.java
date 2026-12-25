@@ -538,7 +538,18 @@ public final class EntryGate {
         }
         return formerHolder(entries, entry.repo(), facts).map(other -> Finding.error(path, other.repo()
                 + ", which the catalog lists, was formerly " + entry.repo() + ". Only an admin lists another repository"
-                + " under that name."));
+                + " under that name."))
+                .or(() -> lostHolder(entries, entry.repo(), facts)
+                        .map(other -> Finding.error(path, anotherRepository(other))));
+    }
+
+    /**
+     * The entry among {@code entries}, a bot or a plugin, listed at {@code slug} for another repository than the one
+     * there now: whoever installed it knows it by this name still.
+     */
+    static Optional<Entry> lostHolder(List<Entry> entries, String slug, EntryFacts facts) {
+        return entries.stream().filter(e -> e.repo().equalsIgnoreCase(slug))
+                .filter(e -> isAnotherRepository(e, facts)).findFirst();
     }
 
     /** The entry among {@code entries} that was {@code slug} before a move and is not the repository there now. */

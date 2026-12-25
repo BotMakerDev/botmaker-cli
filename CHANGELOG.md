@@ -12,7 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A catalog entry is tied to its repository's GitHub id.** A new entry carries `repositoryId` and `ownerId`, written
   by `plugin publish` and `bot publish`. When GitHub has another repository at an entry's name, its releases, yanks and
   removals are refused and the index leaves it out, with a line in its report.
-- A new entry, or a move, that takes a name another entry had formerly is refused, unless an admin opens it.
+- A new entry, or a move, that takes a name another entry had formerly, or holds for another repository, is refused,
+  unless an admin opens it.
 - A cli from before this version does not read an entry that carries the ids.
 
 ## [0.17.2] — 2026-12-23

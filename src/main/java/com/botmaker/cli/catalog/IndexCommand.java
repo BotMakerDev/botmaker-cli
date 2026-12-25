@@ -142,6 +142,11 @@ public final class IndexCommand {
                         + " had formerly; an admin decides.");
                 continue;
             }
+            if (EntryGate.lostHolder(CatalogBuilder.entries(root), move.to().repo(), facts).isPresent()) {
+                say.accept("not moved: " + move.from().repo() + " to " + to + ", a name the catalog lists for another"
+                        + " repository; an admin decides.");
+                continue;
+            }
             Files.writeString(root.resolve(to), CatalogJson.strict().writeValueAsString(move.to()) + "\n");
             Files.delete(root.resolve(EntryPath.of(move.from())));
             say.accept("moved " + move.from().repo() + " to " + move.to().repo());

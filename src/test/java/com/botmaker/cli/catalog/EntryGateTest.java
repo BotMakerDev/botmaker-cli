@@ -125,6 +125,26 @@ class EntryGateTest {
         assertEquals(List.of(), check("BotMakerDev", ADMIN_ID, upper), "an admin decides");
     }
 
+    /** A bot at the name of a listed plugin whose repository is another one now, and the same by a move. */
+    @Test
+    void anEntryTakesNoNameTheCatalogListsForAnotherRepository() throws IOException {
+        admins();
+        String plugin = "plugins/somedev__firestone.json";
+        write(base, plugin, json(new PluginEntry("somedev/firestone", List.of(FakeFacts.pluginRelease("v1")),
+                List.of(), 777, 7)));
+        write(head, plugin, Files.readString(base.resolve(plugin)));
+        write(head, BOT, json(newBot("somedev/firestone", "v1.2.0")));
+        assertRefused(check("somedev", BOT), "another repository");
+        assertEquals(List.of(), check("BotMakerDev", ADMIN_ID, BOT), "an admin decides");
+
+        BotEntry held = renamedOnGitHub();
+        Files.delete(base.resolve(plugin));
+        write(base, "plugins/newdev__firestone2.json", json(new PluginEntry("newdev/firestone2",
+                List.of(FakeFacts.pluginRelease("v1")), List.of(), 777, 7)));
+        write(head, MOVED, json(held.moved("newdev/firestone2", 2)));
+        assertRefused(check("newdev", BOT, MOVED), "another repository");
+    }
+
     @Test
     void aMoveTakesNoNameAnotherEntryHadFormerly() throws IOException {
         write(head, BOT, botJson("somedev/firestone", "v1.2.0"));

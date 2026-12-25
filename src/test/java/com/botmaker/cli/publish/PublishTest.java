@@ -277,7 +277,12 @@ class PublishTest {
         assertTrue(another.reason().contains("another repository"), another.reason());
 
         listed.clear();
-        index = Optional.of(new Catalog(Catalog.SCHEMA_VERSION, "2026-12-25T00:00:00Z", List.of(new Catalog.Plugin(
+        listed.put(EntryPath.bot(REPO), new BotEntry(REPO, List.of(FakeFacts.botRelease("v0.0.9")), false, List.of(), 777, 2));
+        Publish.Outcome.Refused otherKind = assertInstanceOf(Publish.Outcome.Refused.class, publish());
+        assertTrue(otherKind.reason().contains("another repository"), otherKind.reason());
+
+        listed.clear();
+        index = Optional.of(new Catalog(Catalog.SCHEMA_VERSION, "2026-12-25T00:00:00Z",List.of(new Catalog.Plugin(
                 "newdev/thing2", Rank.COMMUNITY, "com.github.newdev:thing2", "Thing", "", List.of(), 0, List.of(),
                 null, List.of())), List.of(new Catalog.Bot("newdev/thing2", Rank.COMMUNITY, "", List.of(), 0, null,
                 List.of(), null, null, List.of("SomeDev/Thing")))));
