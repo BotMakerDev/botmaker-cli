@@ -49,6 +49,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   release could not be fetched.
 - `plugin migrate`, run from a repository whose plugin is one of its modules, writes, drops and restores in that module.
   It looked for the sources beside the repository's own pom and found none.
+- **`plugin check` judges a managed value as BotMaker writes it.** A class declared in several ways is tried on the one
+  that writes the first value, and a value may start as its type's `freshCall()` or as a palette's `fills` step. Each was
+  refused. An initial given to a type that only a `fills` step declares is refused, since it cannot be written.
+- `plugin check` refuses a managed value with no initial that BotMaker has nothing to start with: an enum, a `String` or
+  another type no loaded plugin declares, a `Map.Entry`, or a generic type that is no container. A value of a type with no
+  literal in Java, such as `BigDecimal`, is refused with an initial too, unless a plugin declares the type.
+- `plugin check` without JavaFX skips `value-types` and `managed` whenever a plugin's types or managed values need JavaFX
+  to load, also when a holder's own error hides it; that one blamed the plugin. Any other class it cannot load is a
+  failure now, and was a skip.
+- An `assert` that fails in a plugin's palette, types, values or editors is a finding of `plugin check`. It ended the
+  command.
 
 ## [0.17.2] — 2026-12-23
 

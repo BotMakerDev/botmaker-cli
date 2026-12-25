@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -330,10 +331,36 @@ class PluginValidatorTest {
      */
     @Test
     void a_wrapped_javafx_linkage_error_is_told_by_its_cause() {
-        assertTrue(PluginValidator.linksJavaFx(new IllegalStateException("p.Holder could not be loaded",
+        assertTrue(Asked.linksJavaFx(new IllegalStateException("p.Holder could not be loaded",
                 new NoClassDefFoundError("javafx/scene/Node"))));
-        assertFalse(PluginValidator.linksJavaFx(new IllegalStateException("p.Holder could not be loaded",
+        assertFalse(Asked.linksJavaFx(new IllegalStateException("p.Holder could not be loaded",
                 new NoClassDefFoundError("com/example/Missing"))));
+    }
+
+    /** Types that link JavaFX are unknown where there is none, so neither check that reads them blames the plugin. */
+    @Test
+    void types_that_link_javafx_are_not_asked_without_it(@TempDir Path dir) throws IOException {
+        for (Map.Entry<String, Status> missing : Map.of("javafx/scene/Node", Status.SKIP,
+                "com/example/Missing", Status.FAIL).entrySet()) {
+            PluginSubject subject = subject(Files.createTempDirectory(dir, "types"), GOOD_POM,
+                    managing(method("GREETING") + ".in(GreetingValue.Holder.VALUES)"
+                            + ".holds(Greeting.class, new Greeting(\"a\", 1)).because(\"why\")").replace(TYPES, TYPES
+                            + " if (true) throw new NoClassDefFoundError(\"" + missing.getKey() + "\");"), GOOD_API);
+            List<CheckResult> results = PluginValidator.validate(subject, false);
+            assertEquals(missing.getValue(), result(results, Check.TYPES).status(), results::toString);
+            assertEquals(missing.getValue(), result(results, Check.MANAGED).status(), results::toString);
+        }
+    }
+
+    /** The parts a plugin's sets of classes would answer for are unknown then, so TYPES cannot be judged either. */
+    @Test
+    void managed_values_that_link_javafx_are_not_asked_without_it(@TempDir Path dir) throws IOException {
+        String wrapped = NO_VALUES.replace("return", "if (true) throw new IllegalStateException(\"could not be"
+                + " loaded\", new NoClassDefFoundError(\"javafx/scene/Node\")); return");
+        List<CheckResult> results = PluginValidator.validate(
+                subject(dir, GOOD_POM, GOOD_PLUGIN.replace(NO_VALUES, wrapped), GOOD_API), false);
+        assertEquals(Status.SKIP, result(results, Check.TYPES).status(), results::toString);
+        assertEquals(Status.SKIP, result(results, Check.MANAGED).status(), results::toString);
     }
 
     @Test
@@ -1373,6 +1400,150 @@ class PluginValidatorTest {
         assertTrue(managed.detail().getFirst().contains("declared twice"), managed.detail()::toString);
     }
 
+    /** {@link #TAG_PLUGIN}, declaring a managed method of a {@code Tag} that first returns {@code initial}. */
+    private static CheckResult tagged(Path dir, String plugin, String initial) throws IOException {
+        String managing = plugin.replace(".types(Parts.class)", ".types(Parts.class).values(Values.class)")
+                .replace("static javafx.scene.Node editor(", MARKER
+                        + " public static final class Values implements com.botmaker.plugin.api.ValueHolder {"
+                        + " @Override public List<com.botmaker.plugin.api.source.ManagedValue<?>> values() {"
+                        + " return List.of(" + method("GREETING") + ".in(GreetingValue.Holder.VALUES)"
+                        + ".holds(Tag.class, " + initial + ").because(\"why\")); } }"
+                        + " static javafx.scene.Node editor(");
+        Path classes = compile(dir, managing);
+        List<Path> classpath = declare(classes, "p.TagPlugin");
+        return result(PluginValidator.validate(PluginSubject.local(classpath, null)), Check.MANAGED);
+    }
+
+    /** A class declared as a call type and as a part: a host writes each value with the one that writes it. */
+    @Test
+    void a_first_value_is_taken_apart_by_the_declaration_that_writes_it(@TempDir Path dir) throws IOException {
+        for (String initial : List.of("Tag.named(\"hello\")", "Tag.numbered(3)", "null")) {
+            CheckResult managed = tagged(dir, TAG_PLUGIN, initial);
+            assertEquals(Status.PASS, managed.status(), () -> initial + ": " + managed.detail());
+        }
+    }
+
+    /** The call of a type listed in {@code types()} alone is what a host writes its values with. */
+    @Test
+    void a_first_value_no_declaration_writes_fails(@TempDir Path dir) throws IOException {
+        CheckResult managed = tagged(dir, TAG_PLUGIN.replace("List.of(NUMBERED)", "List.of()"), "Tag.numbered(3)");
+        assertEquals(Status.FAIL, managed.status());
+        assertTrue(managed.detail().getFirst().contains("none of its declarations writes"), managed.detail()::toString);
+    }
+
+    /** A chain on part 0 keeps what a factory loses; a value no factory takes has nothing for it to go on. */
+    @Test
+    void a_chain_writes_only_what_a_factory_takes(@TempDir Path dir) throws IOException {
+        String chained = TAG_PLUGIN.replace("public static Tag named(",
+                        "public Tag renumbered(int number) { return new Tag(name, number); } public static Tag named(")
+                .replace(".writtenAs(Tag::numbered, Tag::number)", ".<Tag, Integer, Tag>writtenAs(Tag::renumbered,"
+                        + " tag -> Tag.named(tag.name()), Tag::number)");
+        CheckResult alone = tagged(dir, chained, "new Tag(\"a\", 3)");
+        assertEquals(Status.FAIL, alone.status());
+        assertTrue(alone.detail().getFirst().contains("none of its declarations writes"), alone.detail()::toString);
+
+        CheckResult kept = tagged(dir, chained.replace(".when(tag -> tag.number() == 0)", ""), "new Tag(\"a\", 3)");
+        assertEquals(Status.PASS, kept.status(), kept.detail()::toString);
+    }
+
+    /** A host starts it as the call, so it needs no initial. */
+    @Test
+    void a_value_that_starts_as_a_call_needs_no_initial(@TempDir Path dir) throws IOException {
+        for (String call : List.of("last", "mine")) {
+            String plugin = startingAsCall("return GreetingType.class.getMethod(\"" + call + "\");")
+                    .replace(NO_VALUES, MARKER + "public static List<ManagedValue<?>> declaredValues() { return List.of("
+                            + method("GREETING") + ".in(GreetingValue.Holder.VALUES).holds(Greeting.class, null)"
+                            + ".because(\"why\")); }");
+            CheckResult managed = result(PluginValidator.validate(subject(dir, GOOD_POM, plugin, GOOD_API)),
+                    Check.MANAGED);
+            assertEquals(call.equals("last") ? Status.PASS : Status.FAIL, managed.status(), managed.detail()::toString);
+        }
+    }
+
+    /** {@code plugin}, its palette filling the class {@code Found} by {@code Found.last()}. */
+    private static String filling(String plugin) {
+        return plugin.replace("return PaletteSteps.of()",
+                        "return PaletteSteps.of().fills((Ref.Of0<Found>) Found::last, \"last found\")")
+                .replace(TYPES, "public static final class Found { public static Found last() { return new Found(); } } "
+                        + TYPES);
+    }
+
+    /** A class only a {@code fills} step declares starts as that step's call, the one Java a host has for it. */
+    @Test
+    void a_filled_type_starts_as_its_call_and_as_nothing_else(@TempDir Path dir) throws IOException {
+        String value = method("GREETING") + ".in(GreetingValue.Holder.VALUES).holds(Found.class, %s).because(\"why\")";
+        CheckResult started = result(PluginValidator.validate(
+                subject(dir, GOOD_POM, filling(managing(value.formatted("null"))), GOOD_API)), Check.MANAGED);
+        assertEquals(Status.PASS, started.status(), started.detail()::toString);
+
+        CheckResult given = result(PluginValidator.validate(
+                subject(dir, GOOD_POM, filling(managing(value.formatted("Found.last()"))), GOOD_API)), Check.MANAGED);
+        assertEquals(Status.FAIL, given.status());
+        assertTrue(given.detail().getFirst().contains("fills step"), given.detail()::toString);
+
+        // A pool's candidates are values too, and a fill has no call that writes one.
+        CheckResult pooled = result(PluginValidator.validate(
+                subject(dir, GOOD_POM, filling(pooling("Found.class")), GOOD_API)), Check.MANAGED);
+        assertEquals(Status.FAIL, pooled.status());
+        assertTrue(pooled.detail().getFirst().contains("types() do not declare"), pooled.detail()::toString);
+    }
+
+    /** A host writes these itself, and starts none of them: a first value comes from a declaration or the initial. */
+    @Test
+    void a_value_nobody_declares_needs_an_initial(@TempDir Path dir) throws IOException {
+        String holds = ".in(GreetingValue.Holder.VALUES).holds(%s.class, %s).because(\"why\")";
+        for (List<String> each : List.of(List.of("java.time.DayOfWeek", "java.time.DayOfWeek.MONDAY"),
+                List.of("String", "\"a\""), List.of("Integer", "1"), List.of("java.util.List", "List.of()"))) {
+            CheckResult missing = managed(dir, method("CLOCK") + holds.formatted(each.getFirst(), "null"));
+            assertEquals(Status.FAIL, missing.status(), each::toString);
+            assertTrue(missing.detail().getFirst().contains("has no initial value"), missing.detail()::toString);
+            CheckResult given = managed(dir, method("CLOCK") + holds.formatted(each.getFirst(), each.getLast()));
+            assertEquals(Status.PASS, given.status(), given.detail()::toString);
+        }
+    }
+
+    /** With its arguments a container starts empty: {@code List.of()}. */
+    @Test
+    void a_generic_container_needs_no_initial(@TempDir Path dir) throws IOException {
+        String plugin = managing(method("CLOCK") + ".in(GreetingValue.Holder.VALUES).startsAs(GoodPlugin::none)"
+                + ".because(\"why\")").replace(TYPES, "public static List<String> none() { return null; } " + TYPES);
+        CheckResult managed = result(PluginValidator.validate(subject(dir, GOOD_POM, plugin, GOOD_API)), Check.MANAGED);
+        assertEquals(Status.PASS, managed.status(), managed.detail()::toString);
+
+        // An entry has a key and a value, so there is no empty one.
+        CheckResult entry = result(PluginValidator.validate(subject(dir, GOOD_POM, plugin.replace(
+                "List<String> none()", "java.util.Map.Entry<String, String> none()"), GOOD_API)), Check.MANAGED);
+        assertEquals(Status.FAIL, entry.status());
+        assertTrue(entry.detail().getFirst().contains("has no initial value"), entry.detail()::toString);
+    }
+
+    /** The one rule for a number, a part or a managed value: a literal of {@code java.lang}. */
+    @Test
+    void a_number_with_no_literal_cannot_be_written(@TempDir Path dir) throws IOException {
+        CheckResult managed = managed(dir, method("CLOCK") + ".in(GreetingValue.Holder.VALUES)"
+                + ".holds(java.math.BigDecimal.class, java.math.BigDecimal.ONE).because(\"why\")");
+        assertEquals(Status.FAIL, managed.status());
+        assertTrue(managed.detail().getFirst().contains("no loaded plugin declares"), managed.detail()::toString);
+    }
+
+    /** An {@code assert} of the plugin's own ends in the report, as any other throw of it does. */
+    @Test
+    void an_assertion_error_is_a_finding(@TempDir Path dir) throws IOException {
+        String thrown = "if (true) throw new AssertionError(\"boom\"); ";
+        CheckResult palette = result(PluginValidator.validate(subject(dir, GOOD_POM, GOOD_PLUGIN.replace(
+                "return PaletteSteps.of()", thrown + "return PaletteSteps.of()"), GOOD_API)), Check.PALETTE);
+        assertEquals(Status.FAIL, palette.status());
+        assertTrue(palette.detail().getFirst().contains("boom"), palette.detail()::toString);
+
+        List<CheckResult> results = PluginValidator.validate(subject(dir, GOOD_POM, managing(method("GREETING")
+                + ".in(GreetingValue.Holder.VALUES).holds(Greeting.class, null).because(\"why\")").replace(
+                "return new Greeting(\"world\", 1);", thrown + "return new Greeting(\"world\", 1);"), GOOD_API));
+        for (Check check : List.of(Check.TYPES, Check.MANAGED)) {
+            assertEquals(Status.FAIL, result(results, check).status(), check::toString);
+            assertTrue(result(results, check).detail().getFirst().contains("boom"), result(results, check)::toString);
+        }
+    }
+
     /** {@code GreetingType} answering a null {@code fresh()} and {@code freshCall()} as {@code body}. */
     private static String startingAsCall(String body) {
         return GOOD_PLUGIN.replace(
@@ -1410,9 +1581,9 @@ class PluginValidatorTest {
     @Test
     void a_fresh_call_with_arguments_or_another_type_is_named() throws NoSuchMethodException {
         assertEquals("takes parameters; the host writes the call with no arguments",
-                PluginValidator.freshCallProblem(String.class.getMethod("valueOf", int.class), "java.lang.String"));
+                TypesCheck.freshCallProblem(String.class.getMethod("valueOf", int.class), "java.lang.String"));
         assertEquals("returns java.lang.String, not p.Greeting",
-                PluginValidator.freshCallProblem(System.class.getMethod("lineSeparator"), "p.Greeting"));
+                TypesCheck.freshCallProblem(System.class.getMethod("lineSeparator"), "p.Greeting"));
     }
 
     /** Every shape a factory comes in, and the ones that are wrong. */
@@ -1428,32 +1599,32 @@ class PluginValidatorTest {
 
     @Test
     void a_sound_factory_passes() throws NoSuchMethodException {
-        assertNull(PluginValidator.factoryProblem(Made.class.getConstructor(String.class, int.class),
+        assertNull(TypesCheck.factoryProblem(Made.class.getConstructor(String.class, int.class),
                 Made.class, List.of(String.class, int.class)));
-        assertNull(PluginValidator.factoryProblem(Made.class.getMethod("of", String.class, int.class),
+        assertNull(TypesCheck.factoryProblem(Made.class.getMethod("of", String.class, int.class),
                 Made.class, List.of(String.class, int.class)));
-        assertNull(PluginValidator.factoryProblem(Made.class.getMethod("loose", String.class, int.class),
+        assertNull(TypesCheck.factoryProblem(Made.class.getMethod("loose", String.class, int.class),
                 Made.class, List.of(String.class, int.class)), "a supertype return is how Source.current() reads");
-        assertNull(PluginValidator.factoryProblem(Made.class.getMethod("many", String[].class),
+        assertNull(TypesCheck.factoryProblem(Made.class.getMethod("many", String[].class),
                 Made.class, List.of(String.class)), "a varargs tail repeats the last part");
-        assertNull(PluginValidator.factoryProblem(Made.class.getMethod("again", int.class),
+        assertNull(TypesCheck.factoryProblem(Made.class.getMethod("again", int.class),
                 Made.class, List.of(Made.class, int.class)), "part 0 is the receiver");
     }
 
     @Test
     void a_factory_of_the_wrong_shape_is_named() throws NoSuchMethodException {
         assertEquals("is not public; a bot calls it",
-                PluginValidator.factoryProblem(Made.class.getDeclaredConstructor(int.class),
+                TypesCheck.factoryProblem(Made.class.getDeclaredConstructor(int.class),
                         Made.class, List.of(int.class)));
         assertEquals("takes [java.lang.String, int], where componentTypes() declares [int]",
-                PluginValidator.factoryProblem(Made.class.getMethod("of", String.class, int.class),
+                TypesCheck.factoryProblem(Made.class.getMethod("of", String.class, int.class),
                         Made.class, List.of(int.class)));
         assertEquals("returns java.lang.String, which a " + Made.class.getName() + " is not",
-                PluginValidator.factoryProblem(Made.class.getMethod("other", String.class, int.class),
+                TypesCheck.factoryProblem(Made.class.getMethod("other", String.class, int.class),
                         Made.class, List.of(String.class, int.class)));
         assertEquals("is an instance method of " + Made.class.getName()
                         + ", so part 0 is its receiver, and part 0 is a java.lang.String",
-                PluginValidator.factoryProblem(Made.class.getMethod("again", int.class),
+                TypesCheck.factoryProblem(Made.class.getMethod("again", int.class),
                         Made.class, List.of(String.class, int.class)));
     }
 
@@ -1464,19 +1635,19 @@ class PluginValidatorTest {
     @Test
     void a_varargs_factory_takes_any_number_of_its_last_part() throws NoSuchMethodException {
         var many = Made.class.getMethod("many", String[].class);
-        assertNull(PluginValidator.partsProblem(many, List.of(String.class), List.of("a", "b")));
-        assertNull(PluginValidator.partsProblem(many, List.of(String.class), List.of("a")));
-        assertNull(PluginValidator.partsProblem(many, List.of(String.class), List.of()));
+        assertNull(TypesCheck.partsProblem(many, List.of(String.class), List.of("a", "b")));
+        assertNull(TypesCheck.partsProblem(many, List.of(String.class), List.of("a")));
+        assertNull(TypesCheck.partsProblem(many, List.of(String.class), List.of()));
         assertEquals("part 1 is a java.lang.Integer, where componentTypes() declares java.lang.String",
-                PluginValidator.partsProblem(many, List.of(String.class), List.of("a", 1)));
+                TypesCheck.partsProblem(many, List.of(String.class), List.of("a", 1)));
     }
 
     @Test
     void a_fixed_factory_takes_one_part_per_kind() throws NoSuchMethodException {
         var of = Made.class.getMethod("of", String.class, int.class);
-        assertNull(PluginValidator.partsProblem(of, List.of(String.class, int.class), List.of("a", 1)));
+        assertNull(TypesCheck.partsProblem(of, List.of(String.class, int.class), List.of("a", 1)));
         assertEquals("components(fresh()) answered 1 part(s), where componentTypes() declares 2",
-                PluginValidator.partsProblem(of, List.of(String.class, int.class), List.of("a")));
+                TypesCheck.partsProblem(of, List.of(String.class, int.class), List.of("a")));
     }
 
     /** A plugin's component type whose factory does not fit is refused through TYPES, never thrown. */

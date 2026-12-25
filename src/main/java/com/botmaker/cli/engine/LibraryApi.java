@@ -131,7 +131,7 @@ public record LibraryApi(List<LibraryType> types) {
 
     /**
      * The library's own types {@code method}'s parameters hold that need a declaration to be written, as cli's
-     * {@code PluginValidator.unwritableParts} walks them (2026-12-21: shapes holding a {@code Finder} passed the
+     * {@code HostWrites.unwritableParts} walks them (2026-12-21: shapes holding a {@code Finder} passed the
      * engine and failed {@code plugin validate}).
      */
     private static List<String> parts(ScanResult scan, MethodInfo method) {

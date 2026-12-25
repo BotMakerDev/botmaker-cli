@@ -15,7 +15,7 @@ generated. A check belongs in `PluginValidator`, never here.
 **Value type ids left on 2026-09-23** — `Registry.claimedValueTypeIds`, `Bundled`'s type half,
 `PluginSubject`'s parameter for them and `RegistryEntry.valueTypeIds`. A type is identified by its Java
 class now, which carries its own package, so two plugins can only collide by declaring *the same class*,
-and that is only detectable with both loaded: `checkTypes` refuses it within one classpath, the same rule
+and that is only detectable with both loaded: `TypesCheck` refuses it within one classpath, the same rule
 `PluginHost.compose` applies. An old entry's `valueTypeIds` is read and ignored, and dropped from the
 generated index; no converter was written. The paragraphs below describe the id era where they say *value
 type ids*.
