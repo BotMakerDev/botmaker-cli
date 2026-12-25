@@ -18,9 +18,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `plugin check` fails when the plugin's library is not among its dependencies, and says so (`noLibrary` in `--json`). A
   plugin meant to have no library says `<botmaker.library>none</botmaker.library>` in its pom; it passes, and the answer
   says nothing is compared.
+- `unpublish` accepts an admin of the catalog, as `yank` does.
 
 ### Fixed
 
+- **A publish reads all it needs of the catalog before it commits, tags or releases anything.** An entry or a
+  `catalog.json` that is there and cannot be read (written by a later version, or over 2 MB) stops it and says why; it
+  counted as not listed. `unpublish`, `yank` and the advisory commands say the same.
+- A publish whose tag is on the commit already, while files are still to be written and committed, is refused: the tag
+  would have been published without them.
+- An open pull request of somebody else's, from a branch of the same name, is no longer given as yours.
+- A bot whose `origin` is spelled in another case than its catalog entry updates that entry instead of adding a second.
 - **A file GitHub did not serve is no longer taken for a missing one.** The catalog's index keeps a bot's row when a pom
   could not be read, and a publish stops with "could not reach GitHub" instead of treating a listed entry as a new one.
   `unpublish`, `yank` and the advisory commands say the same instead of "not listed, or GitHub did not answer".

@@ -20,7 +20,9 @@
    suggested. A tag the catalog lists already ends the run (`AlreadyListed`).
 3. **Local check**, for a `NEW` version only: a clean tree, the kind's checks (`Checks.folder`: `PluginValidator`
    on a plugin's folder; rules 6–8 on a bot's, `BotChecks.checkFolder`), and rule 4 against a listed entry (it keeps
-   its repository and belongs to whoever controls it). `--dry-run` stops here.
+   its repository and belongs to whoever controls it). A tag on `HEAD` already, with files still to commit (the
+   JitPack build, the pom's systems), is refused: the commit would go past the tag (2026-12-25). `--dry-run` stops
+   here.
 4. **Release**: `HEAD` pushed, the tag made and pushed, `gh release create` as the signed-in user. Each part is
    skipped when done, so a re-run after a failure finishes it instead of bumping again.
 5. **A plugin waits for JitPack** (`Jitpack.waitFor` by coordinate, the release library's poll). A build JitPack
@@ -33,6 +35,15 @@
 6. **Pull request**: the release pinned (`ApprovedRelease.pinPlugin`/`pinBot`, retried a little since GitHub's API
    can lag a tag just pushed), appended to the entry or a new one, the catalog's rules 2–5 run here
    (`EntryGate.checkEntry`), then `CatalogPr.open`.
+
+What the catalog holds is read before step 2 and is a `Fetched` (2026-12-25): absent, found, or unreadable with why.
+Only absent means "not listed"; unreadable (another format, over 2 MB) refuses the publish, which would write over it,
+and GitHub not answering is thrown and refused alike. The entry's path takes the spelling of its `catalog.json` row,
+for a bot as for a plugin, and so does the `.bmk`, whose `bot.json` names the repository: the catalog rebuilds it from
+the entry's spelling.
+
+`CatalogPr.open` keeps an open pull request only when its head repository's owner is the one pushed to: `gh pr list
+--head` matches the branch's name alone, in anybody's fork.
 
 Rule 4, at step 3 and in step 6's `checkEntry`, has the catalog's own exception: an admin in `publishers.json` (the
 signed-in account's id, `gh api user`) may change any entry (2026-10-24). A release the Actions bot made in an

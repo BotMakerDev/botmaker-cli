@@ -212,15 +212,26 @@ public final class GitHubFacts implements EntryFacts, PomFacts.Source {
      * @throws UncheckedIOException when GitHub did not answer, so that no caller takes that for "no such file"
      */
     public Optional<String> raw(String repo, String ref, String path) {
+        return file(repo, ref, path).found();
+    }
+
+    /**
+     * {@link #raw}, telling a file over 2 MB from one that is absent.
+     *
+     * @throws UncheckedIOException when GitHub did not answer
+     */
+    public Fetched<String> file(String repo, String ref, String path) {
         String url = rawRoot + "/" + repo + "/" + encode(ref) + "/" + path;
         try {
             HttpResponse<byte[]> response = get(url, Duration.ofSeconds(30), false);
-            if (response.statusCode() == 404) return Optional.empty();
+            if (response.statusCode() == 404) return new Fetched.Absent<>();
             if (response.statusCode() != 200) {
                 throw new IOException("GitHub answered " + response.statusCode() + " for " + url);
             }
-            if (response.body().length > MAX_POM_BYTES) return Optional.empty();
-            return Optional.of(new String(response.body(), StandardCharsets.UTF_8));
+            if (response.body().length > MAX_POM_BYTES) {
+                return new Fetched.Unreadable<>(path + " is over 2 MB, more than this version of BotMaker reads");
+            }
+            return new Fetched.Found<>(new String(response.body(), StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

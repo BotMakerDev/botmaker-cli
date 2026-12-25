@@ -31,6 +31,8 @@ final class FakeRunner implements StepRunner {
     /** A change whose command starts with one of these fails. */
     final List<List<String>> failing = new ArrayList<>();
     private final FakeFacts facts;
+    /** What {@code gh pr list} answers, as its {@code --json} writes it. */
+    String openPullRequests = "[]";
     String login = "somedev";
     /** The signed-in account's id, which {@code publishers.json} ranks. */
     long accountId = 7;
@@ -55,6 +57,7 @@ final class FakeRunner implements StepRunner {
         if (argv.subList(0, 3).equals(List.of("gh", "release", "view"))) {
             return facts.release(argv.get(5), argv.get(3)).map(r -> "{}");
         }
+        if (argv.subList(0, 3).equals(List.of("gh", "pr", "list"))) return Optional.of(openPullRequests);
         if (argv.subList(0, 2).equals(List.of("gh", "api"))) return Optional.of("false");
         return Optional.of("");
     }

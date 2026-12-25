@@ -12,10 +12,13 @@ import com.botmaker.cli.catalog.Entry;
 import com.botmaker.cli.catalog.EntryFacts;
 import com.botmaker.cli.catalog.EntryGate;
 import com.botmaker.cli.catalog.EntryPath;
+import com.botmaker.cli.catalog.Fetched;
 import com.botmaker.cli.catalog.GitHubFacts;
 import com.botmaker.cli.catalog.PluginEntry;
 import com.botmaker.cli.catalog.Publishers;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -27,7 +30,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
-import java.util.stream.Stream;
 
 /**
  * The one pull request a publish or an unpublish opens on {@code BotMakerDev/botmaker-catalog}: one entry file
@@ -49,15 +51,16 @@ public final class CatalogPr {
     /**
      * What the catalog holds now, read from its {@code main}. An interface so a test answers instead of GitHub. When
      * GitHub does not answer, a read of one file throws {@link UncheckedIOException}: an entry taken for unlisted
-     * would be published anew over its approved releases.
+     * would be published anew over its approved releases. One this version cannot read is
+     * {@link Fetched.Unreadable} for the same reason.
      */
     public interface Reader {
 
-        /** The entry at {@code path}, or empty when there is none, or none this version can read. */
-        Optional<Entry> listed(EntryPath path);
+        /** The entry at {@code path}. */
+        Fetched<Entry> listed(EntryPath path);
 
-        /** {@code catalog.json}, or empty. */
-        Optional<Catalog> catalog();
+        /** {@code catalog.json}. */
+        Fetched<Catalog> catalog();
 
         /** {@code publishers.json}, or empty: nobody is an admin. */
         default Optional<Publishers> publishers() {
@@ -85,48 +88,43 @@ public final class CatalogPr {
 
                 @Override
                 public Optional<Advisory> advisory(String id) {
-                    return facts.raw(REPO, BRANCH, Advisory.path(id)).flatMap(json -> {
-                        try {
-                            return Optional.of(CatalogJson.strict().readValue(json, Advisory.class));
-                        } catch (JsonProcessingException e) {
-                            return Optional.empty();
-                        }
-                    });
+                    return Reader.<Advisory>read(facts, Advisory.path(id), CatalogJson.strict(), Advisory.class)
+                            .found();
                 }
 
                 @Override
-                public Optional<Entry> listed(EntryPath path) {
-                    return facts.raw(REPO, BRANCH, path.path()).flatMap(json -> {
-                        try {
-                            return Optional.of(path.kind() == EntryPath.Kind.BOT
-                                    ? CatalogJson.strict().readValue(json, BotEntry.class)
-                                    : CatalogJson.strict().readValue(json, PluginEntry.class));
-                        } catch (JsonProcessingException e) {
-                            return Optional.empty();
-                        }
-                    });
+                public Fetched<Entry> listed(EntryPath path) {
+                    return read(facts, path.path(), CatalogJson.strict(),
+                            path.kind() == EntryPath.Kind.BOT ? BotEntry.class : PluginEntry.class);
                 }
 
                 @Override
-                public Optional<Catalog> catalog() {
-                    return facts.raw(REPO, BRANCH, Catalog.FILE).flatMap(json -> {
-                        try {
-                            return Optional.of(CatalogJson.lenient().readValue(json, Catalog.class));
-                        } catch (JsonProcessingException e) {
-                            return Optional.empty();
-                        }
-                    });
+                public Fetched<Catalog> catalog() {
+                    return read(facts, Catalog.FILE, CatalogJson.lenient(), Catalog.class);
                 }
 
                 @Override
                 public Optional<Publishers> publishers() {
-                    return facts.raw(REPO, BRANCH, Publishers.FILE).flatMap(json -> {
-                        try {
-                            return Optional.of(CatalogJson.strict().readValue(json, Publishers.class));
-                        } catch (JsonProcessingException e) {
-                            return Optional.empty();
-                        }
-                    });
+                    return Reader.<Publishers>read(facts, Publishers.FILE, CatalogJson.strict(), Publishers.class)
+                            .found();
+                }
+            };
+        }
+
+        /** The catalog's file at {@code path} as {@code type}. */
+        private static <T> Fetched<T> read(GitHubFacts facts, String path, ObjectMapper mapper,
+                                           Class<? extends T> type) {
+            return switch (facts.file(REPO, BRANCH, path)) {
+                case Fetched.Absent<String>() -> new Fetched.Absent<>();
+                case Fetched.Unreadable<String>(String why) -> new Fetched.Unreadable<>(why);
+                case Fetched.Found<String>(String json) -> {
+                    String unread = path + " cannot be read by this version of BotMaker";
+                    try {
+                        T value = mapper.readValue(json, type);
+                        yield value == null ? new Fetched.Unreadable<>(unread) : new Fetched.Found<>(value);
+                    } catch (JsonProcessingException e) {
+                        yield new Fetched.Unreadable<>(unread + " (" + e.getOriginalMessage() + ")");
+                    }
                 }
             };
         }
@@ -284,11 +282,11 @@ public final class CatalogPr {
                     }
                 }
                 case Step.PullRequest pr -> {
-                    String open = runner.read(clone, List.of("gh", "pr", "list", "--repo", REPO, "--head",
-                            change.branch(), "--state", "open", "--json", "url", "--jq", ".[].url")).orElse("");
-                    if (!open.isBlank()) {
-                        listener.step("updated the open pull request " + open);
-                        return Optional.of(open.strip());
+                    Optional<String> open = openPullRequest(change.branch(),
+                            push ? REPO.substring(0, REPO.indexOf('/')) : login, clone, runner);
+                    if (open.isPresent()) {
+                        listener.step("updated the open pull request " + open.get());
+                        return open;
                     }
                     StepRunner.Ran created = runner.change(clone, pr.argv());
                     if (!created.ok()) {
@@ -317,9 +315,31 @@ public final class CatalogPr {
     }
 
     /**
+     * The open pull request from {@code owner}'s {@code branch}. {@code gh} finds one by the branch's name alone, and
+     * anybody's fork may have a branch of that name.
+     */
+    private static Optional<String> openPullRequest(String branch, String owner, Path clone, StepRunner runner)
+            throws Refusal {
+        String answer = runner.read(clone, List.of("gh", "pr", "list", "--repo", REPO, "--head", branch, "--state",
+                "open", "--limit", "1000", "--json", "url,headRepositoryOwner")).orElse("");
+        if (answer.isBlank()) return Optional.empty();
+        try {
+            for (JsonNode pr : CatalogJson.lenient().readTree(answer)) {
+                if (pr.path("headRepositoryOwner").path("login").asText().equalsIgnoreCase(owner)) {
+                    return Optional.of(pr.path("url").asText());
+                }
+            }
+            return Optional.empty();
+        } catch (JsonProcessingException e) {
+            throw new Refusal("could not read what `gh pr list` answered (" + e.getOriginalMessage() + "); the branch "
+                    + branch + " is pushed. Update gh, then re-run.");
+        }
+    }
+
+    /**
      * Opens the pull request removing the entry at {@code path}, or only its release {@code release}, after checking
-     * here what the catalog checks: it is listed, and {@code login} controls it (made its newest release, or owns its
-     * repository). The only release removed is the whole entry removed.
+     * here what the catalog checks: it is listed, and {@code account} controls it (made its newest release, or owns its
+     * repository) or is an admin. The only release removed is the whole entry removed.
      *
      * @return the pull request's URL, or empty when there was nothing to open
      */
@@ -330,10 +350,12 @@ public final class CatalogPr {
         Entry held = held(path, catalog);
         String newest = held.newest().tag();
         try {
-            if (EntryGate.isAnotherRepository(held, facts)) throw new Refusal(EntryGate.anotherRepository(held));
-            if (!EntryGate.controls(login, held, facts)) {
-                throw new Refusal("only whoever controls " + held.repo() + " may change this entry, and " + login
-                        + " neither made its release " + newest + " nor owns it.");
+            if (!admin(account, catalog)) {
+                if (EntryGate.isAnotherRepository(held, facts)) throw new Refusal(EntryGate.anotherRepository(held));
+                if (!EntryGate.controls(login, held, facts)) {
+                    throw new Refusal("only whoever controls " + held.repo() + " or an admin may change this entry, and "
+                            + login + " neither made its release " + newest + " nor owns it.");
+                }
             }
         } catch (UncheckedIOException e) {
             throw new Refusal("could not reach GitHub to check the entry: " + e.getCause().getMessage());
@@ -460,14 +482,24 @@ public final class CatalogPr {
 
     /** The entry the catalog holds at {@code path}. */
     private static Entry held(EntryPath path, Reader catalog) throws Refusal {
-        return answered(() -> catalog.listed(path)).orElseThrow(() -> new Refusal(path.key()
+        return readable(path, catalog).orElseThrow(() -> new Refusal(path.key()
                 + " is not listed in the catalog (" + path.path() + ")."));
     }
 
     /** The bot or plugin entry of the repository {@code slug}. */
     private static Optional<Entry> ofRepo(String slug, Reader catalog) throws Refusal {
-        return answered(() -> Stream.of(EntryPath.bot(slug), EntryPath.plugin(slug)).map(EntryPath::parse)
-                .flatMap(Optional::stream).map(catalog::listed).flatMap(Optional::stream).findFirst());
+        for (String file : List.of(EntryPath.bot(slug), EntryPath.plugin(slug))) {
+            Optional<EntryPath> path = EntryPath.parse(file);
+            Optional<Entry> entry = path.isPresent() ? readable(path.get(), catalog) : Optional.empty();
+            if (entry.isPresent()) return entry;
+        }
+        return Optional.empty();
+    }
+
+    /** The entry at {@code path}, or empty when there is none; a refusal when this version cannot read it. */
+    private static Optional<Entry> readable(EntryPath path, Reader catalog) throws Refusal {
+        return answered(() -> catalog.listed(path)).orThrow(why -> new Refusal("the catalog's " + why
+                + ". Update BotMaker, then re-run."));
     }
 
     /** What {@code read} finds in the catalog; a refusal when GitHub does not answer. */

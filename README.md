@@ -169,7 +169,9 @@ declares, and the catalog derives the name, the description, the contract versio
 the pom at the release's commit. Each listed release is pinned: its commit, and the sha256 of the jar and pom
 JitPack built, so nobody can change what was approved.
 
-**A failure stops before what it would spoil.** A dirty tree or a failing check tags nothing. A JitPack build
+**A failure stops before what it would spoil.** A dirty tree, a failing check or a catalog file that cannot be read
+tags nothing. Neither does a commit you tagged yourself that lacks the JitPack build files: publish the next version
+with `--tag`, which commits them first. A JitPack build
 that failed stops with its log and opens no pull request; that tag stays broken, so fix it and publish the next
 version. A run that stopped after the release (no pull request yet) is finished by running it again: `HEAD`'s
 released tag is listed, never bumped twice.

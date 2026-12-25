@@ -37,7 +37,7 @@ final class CliChecks implements Checks {
         if (target.kind() == EntryPath.Kind.PLUGIN) return plugin.folder(target, listener);
         try {
             List<Finding> findings = BotChecks.checkFolder(target.dir(), EntryPath.bot(target.repo()),
-                    EntryGate.pluginRepos(catalog.catalog()), main.mvn());
+                    EntryGate.pluginRepos(catalog.catalog().found()), main.mvn());
             List<String> errors = findings.stream().filter(f -> f.severity() == Finding.Severity.ERROR)
                     .map(Finding::message).toList();
             findings.stream().filter(f -> f.severity() != Finding.Severity.ERROR).forEach(f -> listener.warn(f.message()));

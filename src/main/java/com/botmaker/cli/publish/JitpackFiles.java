@@ -62,6 +62,19 @@ public final class JitpackFiles {
         return stale;
     }
 
+    /**
+     * Whether {@code dir}'s {@code path} holds {@code text} but for its line breaks, which a checkout on Windows turns
+     * into CRLF: the commit holds the file as it should be.
+     */
+    static boolean sameButLineBreaks(Path dir, String path, String text) {
+        try {
+            Path file = dir.resolve(path);
+            return Files.isRegularFile(file) && Files.readString(file).replace("\r\n", "\n").equals(text);
+        } catch (IOException unreadable) {
+            return false;
+        }
+    }
+
     /** {@code files} written into {@code dir}. */
     public static void write(Path dir, Map<String, String> files) throws IOException {
         for (Map.Entry<String, String> each : files.entrySet()) {

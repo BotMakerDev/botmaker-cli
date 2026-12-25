@@ -5,6 +5,7 @@ package com.botmaker.cli;
 
 import com.botmaker.cli.catalog.Catalog;
 import com.botmaker.cli.catalog.EntryPath;
+import com.botmaker.cli.catalog.Fetched;
 import com.botmaker.cli.catalog.GitHubFacts;
 import com.botmaker.cli.publish.CatalogPr;
 import com.botmaker.cli.publish.Jitpack;
@@ -46,8 +47,9 @@ final class PublishCommands {
     static Optional<Catalog> index(Console console) {
         String why = "";
         try {
-            Optional<Catalog> catalog = CatalogPr.Reader.of(GitHubFacts.anonymousOrToken()).catalog();
-            if (catalog.isPresent()) return catalog;
+            Fetched<Catalog> catalog = CatalogPr.Reader.of(GitHubFacts.anonymousOrToken()).catalog();
+            if (catalog.found().isPresent()) return catalog.found();
+            if (catalog instanceof Fetched.Unreadable<Catalog>(String reason)) why = ": " + reason;
         } catch (UncheckedIOException e) {
             why = ": " + e.getCause().getMessage();
         }

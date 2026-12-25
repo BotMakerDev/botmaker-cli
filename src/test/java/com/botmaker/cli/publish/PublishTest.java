@@ -10,6 +10,7 @@ import com.botmaker.cli.catalog.Entry;
 import com.botmaker.cli.catalog.EntryGate;
 import com.botmaker.cli.catalog.EntryPath;
 import com.botmaker.cli.catalog.FakeFacts;
+import com.botmaker.cli.catalog.Fetched;
 import com.botmaker.cli.catalog.Platform;
 import com.botmaker.cli.catalog.PluginEntry;
 import com.botmaker.cli.catalog.Publishers;
@@ -19,13 +20,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -66,12 +70,16 @@ class PublishTest {
 
     private final CatalogPr.Reader catalog = new CatalogPr.Reader() {
         @Override
-        public Optional<Entry> listed(EntryPath path) {
-            return Optional.ofNullable(listed.get(path.path()));
+        public Fetched<Entry> listed(EntryPath path) {
+            if (down.contains(path.path())) {
+                throw new UncheckedIOException(new IOException("GitHub answered 500"));
+            }
+            if (unreadable.contains(path.path())) return new Fetched.Unreadable<>(path.path() + " cannot be read");
+            return Fetched.of(Optional.ofNullable(listed.get(path.path())));
         }
 
         @Override
-        public Optional<Catalog> catalog() {
+        public Fetched<Catalog> catalog() {
             return index;
         }
 
@@ -80,7 +88,10 @@ class PublishTest {
             return publishers;
         }
     };
-    private Optional<Catalog> index = Optional.empty();
+    /** The entries GitHub does not answer for, and those this version cannot read. */
+    private final Set<String> down = new HashSet<>();
+    private final Set<String> unreadable = new HashSet<>();
+    private Fetched<Catalog> index = new Fetched.Absent<>();
     private Optional<Publishers> publishers = Optional.empty();
 
     private final Jitpack.Probe jitpack = new Jitpack.Probe() {
@@ -282,7 +293,7 @@ class PublishTest {
         assertTrue(otherKind.reason().contains("another repository"), otherKind.reason());
 
         listed.clear();
-        index = Optional.of(new Catalog(Catalog.SCHEMA_VERSION, "2026-12-25T00:00:00Z",List.of(new Catalog.Plugin(
+        index = new Fetched.Found<>(new Catalog(Catalog.SCHEMA_VERSION, "2026-12-25T00:00:00Z",List.of(new Catalog.Plugin(
                 "newdev/thing2", Rank.COMMUNITY, "com.github.newdev:thing2", "Thing", "", List.of(), 0, List.of(),
                 null, List.of())), List.of(new Catalog.Bot("newdev/thing2", Rank.COMMUNITY, "", List.of(), 0, null,
                 List.of(), null, null, List.of("SomeDev/Thing")))));
@@ -293,6 +304,94 @@ class PublishTest {
         publishers = Optional.of(new Publishers(List.of(new Publishers.Publisher(runner.accountId, "somedev")),
                 List.of()));
         assertInstanceOf(Publish.Outcome.Opened.class, publish(), "an admin decides");
+    }
+
+    /** A catalog file that is there but was not read is never a missing one: the publish would write over it. */
+    @Test
+    void aCatalogThatCouldNotBeReadStopsAPublishBeforeAnythingChanges() throws Exception {
+        FakeRunner.repository(dir, ORIGIN);
+        String head = runner.read(dir, List.of("git", "rev-parse", "HEAD")).orElseThrow();
+
+        for (EntryPath.Kind kind : EntryPath.Kind.values()) {
+            String entry = kind == EntryPath.Kind.BOT ? EntryPath.bot(REPO) : PLUGIN;
+            down.add(entry);
+            refusedUntouched(kind, "GitHub answered 500", head);
+            down.clear();
+            unreadable.add(entry);
+            refusedUntouched(kind, entry + " cannot be read. Nothing was published", head);
+            unreadable.clear();
+            index = new Fetched.Unreadable<>("catalog.json is over 2 MB");
+            refusedUntouched(kind, "catalog.json is over 2 MB", head);
+            index = new Fetched.Absent<>();
+        }
+        unreadable.add(EntryPath.bot(REPO));
+        refusedUntouched(EntryPath.Kind.PLUGIN, "cannot be read", head);
+    }
+
+    private void refusedUntouched(EntryPath.Kind kind, String why, String head) {
+        Publish.Outcome.Refused refused = assertInstanceOf(Publish.Outcome.Refused.class,
+                publish(kind, Optional.empty(), false));
+        assertTrue(refused.reason().contains(why), refused.reason());
+        assertEquals(List.of(), runner.changes);
+        assertEquals(Optional.of(head), runner.read(dir, List.of("git", "rev-parse", "HEAD")));
+        assertEquals(Optional.of(""), runner.read(dir, List.of("git", "tag")));
+    }
+
+    /** Committed after the tag, the JitPack build would be missing from what the tag publishes. */
+    @Test
+    void aTagAtHeadThatLacksTheFilesToCommitIsRefused() throws Exception {
+        FakeRunner.repository(dir, ORIGIN);
+        FakeRunner.git(dir, "tag", "v0.1.0");
+        String head = runner.read(dir, List.of("git", "rev-parse", "HEAD")).orElseThrow();
+        for (boolean dryRun : List.of(true, false)) {
+            Publish.Outcome.Refused refused = assertInstanceOf(Publish.Outcome.Refused.class,
+                    publish(EntryPath.Kind.PLUGIN, Optional.empty(), dryRun));
+            assertTrue(refused.reason().contains("Commit these files and use the next version")
+                    && refused.reason().contains("jitpack.yml"), refused.reason());
+        }
+        assertEquals(List.of(), runner.changes);
+        assertEquals(Optional.of(head), runner.read(dir, List.of("git", "rev-parse", "HEAD")));
+        assertFalse(Files.exists(dir.resolve("jitpack.yml")));
+
+        assertInstanceOf(Publish.Outcome.Opened.class,
+                publish(EntryPath.Kind.PLUGIN, Optional.of("v0.1.1"), false), "the way out the refusal names");
+    }
+
+    /** A Windows checkout writes the files with CRLF; the tag holds them all the same. */
+    @Test
+    void aTagAtHeadWhoseFilesWereCheckedOutWithCrlfIsPublished() throws Exception {
+        JitpackFiles.write(dir, JitpackFiles.bundled());
+        FakeRunner.repository(dir, ORIGIN);
+        FakeRunner.git(dir, "tag", "v0.1.0");
+        FakeRunner.git(dir, "config", "core.autocrlf", "true");
+        for (String path : JitpackFiles.PATHS) Files.delete(dir.resolve(path));
+        FakeRunner.git(dir, "checkout", "--", ".");
+        assertEquals(JitpackFiles.bundled().keySet(), JitpackFiles.stale(dir).keySet(), "they differ on disk");
+
+        Publish.Outcome outcome = publish();
+        assertEquals("v0.1.0", assertInstanceOf(Publish.Outcome.Opened.class, outcome, outcome.toString()).tag());
+        assertTrue(runner.commands().stream().noneMatch(c -> c.startsWith("git commit -qm Build")),
+                runner.commands().toString());
+    }
+
+    /** GitHub ignores a repository's case, a file name does not: a second entry would be a second listing. */
+    @Test
+    void aBotWhoseOriginIsInAnotherCaseUpdatesItsEntry() throws Exception {
+        FakeRunner.repository(dir, ORIGIN);
+        String spelled = "SomeDev/Thing";
+        facts.repo(spelled, 2, "", null).release(spelled, "v0.0.9", "somedev").release(spelled, "v0.1.0", "somedev");
+        listed.put(EntryPath.bot(spelled), new BotEntry(spelled, List.of(FakeFacts.botRelease("v0.0.9")), false));
+        index = new Fetched.Found<>(new Catalog(Catalog.SCHEMA_VERSION, "2026-12-25T00:00:00Z", List.of(),
+                List.of(new Catalog.Bot(spelled, Rank.COMMUNITY, "", List.of(), 0, null, List.of(), null, null,
+                        List.of()))));
+
+        Publish.Outcome outcome = publish(EntryPath.Kind.BOT, Optional.empty(), false);
+        Publish.Outcome.Opened opened = assertInstanceOf(Publish.Outcome.Opened.class, outcome, outcome.toString());
+        assertEquals(spelled, opened.entry().repo());
+        assertEquals(List.of("v0.0.9", "v0.1.0"),
+                opened.entry().releases().stream().map(ApprovedRelease::tag).toList());
+        // the catalog rebuilds the .bmk under the entry's name and compares the bytes
+        assertEquals(Set.of(spelled + "@v0.1.0/Thing-0.1.0.bmk"), facts.assets.keySet());
     }
 
     @Test

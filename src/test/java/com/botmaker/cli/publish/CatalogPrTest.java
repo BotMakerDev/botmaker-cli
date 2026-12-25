@@ -11,6 +11,7 @@ import com.botmaker.cli.catalog.CatalogJson;
 import com.botmaker.cli.catalog.Entry;
 import com.botmaker.cli.catalog.EntryPath;
 import com.botmaker.cli.catalog.FakeFacts;
+import com.botmaker.cli.catalog.Fetched;
 import com.botmaker.cli.catalog.PluginEntry;
 import com.botmaker.cli.catalog.Publishers;
 import org.junit.jupiter.api.Test;
@@ -183,12 +184,12 @@ class CatalogPrTest {
         UncheckedIOException down = new UncheckedIOException(new IOException("GitHub answered 500"));
         CatalogPr.Reader catalog = new CatalogPr.Reader() {
             @Override
-            public Optional<Entry> listed(EntryPath p) {
+            public Fetched<Entry> listed(EntryPath p) {
                 throw down;
             }
 
             @Override
-            public Optional<Catalog> catalog() {
+            public Fetched<Catalog> catalog() {
                 throw down;
             }
 
@@ -226,13 +227,13 @@ class CatalogPrTest {
         Entry held = new BotEntry("somedev/firestone", List.of(FakeFacts.botRelease("v1")), false);
         CatalogPr.Reader catalog = new CatalogPr.Reader() {
             @Override
-            public Optional<Entry> listed(EntryPath path) {
-                return Optional.of(held);
+            public Fetched<Entry> listed(EntryPath path) {
+                return new Fetched.Found<>(held);
             }
 
             @Override
-            public Optional<Catalog> catalog() {
-                return Optional.empty();
+            public Fetched<Catalog> catalog() {
+                return new Fetched.Absent<>();
             }
 
             @Override
@@ -263,13 +264,13 @@ class CatalogPrTest {
                 "somedev/firestone", List.of("v1"), Advisory.Severity.LOW, "old", null, "2026-01-02", "x")));
         CatalogPr.Reader catalog = new CatalogPr.Reader() {
             @Override
-            public Optional<Entry> listed(EntryPath p) {
-                return Optional.ofNullable(held.get(p.path()));
+            public Fetched<Entry> listed(EntryPath p) {
+                return Fetched.of(Optional.ofNullable(held.get(p.path())));
             }
 
             @Override
-            public Optional<Catalog> catalog() {
-                return Optional.empty();
+            public Fetched<Catalog> catalog() {
+                return new Fetched.Absent<>();
             }
 
             @Override
@@ -324,19 +325,85 @@ class CatalogPrTest {
     }
 
     private static final PublishHost.Account SOMEDEV = new PublishHost.Account("somedev", 7);
-    private static final Path HERE = Path.of(".");
+    private static final PublishHost.Account ADMIN = new PublishHost.Account("admin", 9);
+    private static final Path HERE= Path.of(".");
 
+    /** A catalog holding {@code held}, whose one admin is {@link #ADMIN}. */
     private static CatalogPr.Reader reader(Map<String, Entry> held) {
         return new CatalogPr.Reader() {
             @Override
-            public Optional<Entry> listed(EntryPath path) {
-                return Optional.ofNullable(held.get(path.path()));
+            public Fetched<Entry> listed(EntryPath path) {
+                return Fetched.of(Optional.ofNullable(held.get(path.path())));
             }
 
             @Override
-            public Optional<Catalog> catalog() {
-                return Optional.empty();
+            public Fetched<Catalog> catalog() {
+                return new Fetched.Absent<>();
+            }
+
+            @Override
+            public Optional<Publishers> publishers() {
+                return Optional.of(new Publishers(List.of(new Publishers.Publisher(ADMIN.id(), ADMIN.login())),
+                        List.of()));
             }
         };
+    }
+
+    /** The branch is named after the entry, and anybody's fork may have one of that name. */
+    @Test
+    void aStrangersPullRequestOnTheSameBranchIsNotTheAuthors() throws Refusal {
+        CatalogPr.Change change = CatalogPr.Change.remove(EntryPath.parse("bots/somedev__firestone.json")
+                .orElseThrow(), "test");
+        String stranger = "{\"headRepositoryOwner\":{\"id\":\"x\",\"login\":\"stranger\"},\"url\":\"https://pr/1\"}";
+        FakeRunner runner = new FakeRunner(new FakeFacts());
+        runner.openPullRequests = "[" + stranger
+                + ",{\"headRepositoryOwner\":{\"id\":\"y\",\"login\":\"SomeDev\"},\"url\":\"https://pr/2\"}]";
+        assertEquals(Optional.of("https://pr/2"), CatalogPr.open(change, "somedev", runner, FakeRunner.QUIET));
+        assertTrue(runner.commands().stream().noneMatch(c -> c.startsWith("gh pr create")),
+                runner.commands().toString());
+
+        runner.openPullRequests = "[" + stranger + "]";
+        assertEquals(Optional.of(FakeRunner.PR_URL), CatalogPr.open(change, "somedev", runner, FakeRunner.QUIET),
+                "the author's own is opened");
+    }
+
+    /** The catalog merges an admin's removal, also of an entry whose name is another repository's by now. */
+    @Test
+    void anAdminUnpublishesAnEntryTheyDoNotControl() throws Refusal {
+        FakeFacts facts = new FakeFacts().repo("somedev/firestone", 2, "", null)
+                .release("somedev/firestone", "v1", "somedev");
+        EntryPath path = EntryPath.parse("bots/somedev__firestone.json").orElseThrow();
+        List<CatalogPr.Change> opened = new ArrayList<>();
+        CatalogPr.Opener host = (change, account, listener) -> {
+            opened.add(change);
+            return Optional.empty();
+        };
+        List<ApprovedRelease> releases = List.of(FakeFacts.botRelease("v1"));
+        for (BotEntry held : List.of(new BotEntry("somedev/firestone", releases, false),
+                new BotEntry("somedev/firestone", releases, false, List.of(), 777, 2))) {
+            CatalogPr.Reader catalog = reader(Map.of(path.path(), held));
+            CatalogPr.unpublish(path, Optional.empty(), ADMIN, "test", facts, catalog, host, FakeRunner.QUIET);
+            assertEquals("bot: remove somedev/firestone", opened.removeLast().title());
+        }
+    }
+
+    /** An entry of a newer format is said to be one, not "not listed". */
+    @Test
+    void anEntryThatCannotBeReadIsNotUnlisted() {
+        CatalogPr.Reader catalog = new CatalogPr.Reader() {
+            @Override
+            public Fetched<Entry> listed(EntryPath path) {
+                return new Fetched.Unreadable<>(path.path() + " cannot be read");
+            }
+
+            @Override
+            public Fetched<Catalog> catalog() {
+                return new Fetched.Absent<>();
+            }
+        };
+        Refusal refused = assertThrows(Refusal.class, () -> CatalogPr.unpublish(
+                EntryPath.parse("bots/somedev__firestone.json").orElseThrow(), Optional.empty(), SOMEDEV, "test",
+                new FakeFacts(), catalog, (change, account, listener) -> Optional.empty(), FakeRunner.QUIET));
+        assertTrue(refused.getMessage().contains("cannot be read. Update BotMaker"), refused.getMessage());
     }
 }

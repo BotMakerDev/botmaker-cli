@@ -10,6 +10,7 @@ import com.botmaker.cli.catalog.Entry;
 import com.botmaker.cli.catalog.EntryFacts;
 import com.botmaker.cli.catalog.EntryGate;
 import com.botmaker.cli.catalog.EntryPath;
+import com.botmaker.cli.catalog.Fetched;
 import com.botmaker.cli.catalog.Finding;
 import com.botmaker.cli.catalog.Platform;
 import com.botmaker.cli.catalog.PluginEntry;
@@ -126,7 +127,7 @@ public final class Publish {
                     + " if it is yours (`git remote add origin …`), or pass another --repo.");
         }
         EntryPath path = knownPath(target);
-        Optional<Entry> listed = catalog.listed(path);
+        Optional<Entry> listed = readable(catalog.listed(path));
         NextVersion version = NextVersion.decide(request.bump(), request.tag(), listed, repo, facts, host);
         String tag = version.tag();
         if (lists(listed, tag)) return new Outcome.AlreadyListed(repo, tag);
@@ -151,6 +152,7 @@ public final class Publish {
         Map<String, String> build = fresh ? JitpackFiles.stale(target.dir()) : Map.of();
         Optional<String> platformsPom = fresh && target.kind() == EntryPath.Kind.BOT
                 ? platformsPom(target.dir(), request.platforms()) : Optional.empty();
+        if (fresh) tagHolds(target.dir(), tag, build, platformsPom, host);
         if (request.dryRun()) {
             if (!build.isEmpty()) listener.step("Would write and commit " + String.join(", ", build.keySet()) + ".");
             if (platformsPom.isPresent()) listener.step("Would write and commit the pom's " + Platform.PROPERTY + ".");
@@ -178,7 +180,8 @@ public final class Publish {
             }
             pinned = pin(() -> ApprovedRelease.pinPlugin(facts, repo, tag));
         } else {
-            Optional<String> bmk = attachBmk(repo, tag, listener, host);
+            // The catalog rebuilds the .bmk, which holds the repository's name, from the entry's spelling of it.
+            Optional<String> bmk = attachBmk(path.key(), tag, listener, host);
             pinned = pin(() -> ApprovedRelease.pinBot(facts, repo, tag, bmk));
         }
         ApprovedRelease release = pinned.orElseThrow(() -> new Refusal("released " + tag + ", but GitHub or JitPack"
@@ -203,14 +206,38 @@ public final class Publish {
     }
 
     /**
-     * The entry's path, from its repository: a plugin's file is named like a bot's (2026-10-27). A plugin the catalog
+     * What the catalog holds, or empty when it holds none. A file this version cannot read is no missing one: the
+     * publish would write over it.
+     */
+    private static <T> Optional<T> readable(Fetched<T> file) throws Refusal {
+        return file.orThrow(why -> new Refusal("the catalog's " + why + ". Nothing was published; update BotMaker, then"
+                + " re-run."));
+    }
+
+    /**
+     * Refuses a {@code tag} that is there already when files are still to be committed: the commit would go past the
+     * tag, which would be published without them.
+     */
+    private static void tagHolds(Path dir, String tag, Map<String, String> build, Optional<String> platformsPom,
+                                 PublishHost host) throws Refusal {
+        List<String> files = Stream.concat(build.keySet().stream()
+                        .filter(path -> !JitpackFiles.sameButLineBreaks(dir, path, build.get(path))),
+                platformsPom.stream().map(pom -> "pom.xml")).toList();
+        if (files.isEmpty() || host.tagCommit(tag).isEmpty()) return;
+        throw new Refusal("this commit is tagged " + tag + " already, and the tag lacks what a publish writes to "
+                + String.join(", ", files) + ". Commit these files and use the next version: a publish given the next"
+                + " version's tag writes and commits them itself. Nothing was published.");
+    }
+
+    /**
+     * The entry's path, from its repository: a plugin's file is named like a bot's (2026-10-27). One the catalog
      * lists already is spelled as its row is, since GitHub ignores a repository's case and a file name does not.
      */
     private EntryPath knownPath(PublishTarget target) throws Refusal {
-        String repo = target.kind() == EntryPath.Kind.BOT ? target.repo() : catalog.catalog()
-                .flatMap(c -> c.plugins().stream().map(Catalog.Plugin::repo)
-                        .filter(listed -> listed.equalsIgnoreCase(target.repo())).findFirst())
-                .orElse(target.repo());
+        String repo = readable(catalog.catalog()).stream()
+                .flatMap(c -> target.kind() == EntryPath.Kind.BOT ? c.bots().stream().map(Catalog.Bot::repo)
+                        : c.plugins().stream().map(Catalog.Plugin::repo))
+                .filter(listed -> listed.equalsIgnoreCase(target.repo())).findFirst().orElse(target.repo());
         String file = target.kind() == EntryPath.Kind.BOT ? EntryPath.bot(repo) : EntryPath.plugin(repo);
         return EntryPath.parse(file).orElseThrow(() -> new Refusal(target.repo() + " cannot be listed: the catalog"
                 + " names an entry's file after owner/name, and this one does not fit (letters, digits, '.', '-' and"
@@ -273,7 +300,8 @@ public final class Publish {
      */
     private void formerName(String repo, boolean toCreate) throws Refusal {
         for (String path : List.of(EntryPath.bot(repo), EntryPath.plugin(repo))) {
-            Optional<Entry> held = EntryPath.parse(path).flatMap(catalog::listed);
+            Optional<EntryPath> named = EntryPath.parse(path);
+            Optional<Entry> held = named.isPresent() ? readable(catalog.listed(named.get())) : Optional.empty();
             if (held.isPresent() && (toCreate ? held.get().repositoryId() != 0
                     : EntryGate.isAnotherRepository(held.get(), facts))) {
                 throw new Refusal("the catalog lists another repository at " + repo + " (repository id "
@@ -281,7 +309,7 @@ public final class Publish {
                         + " Nothing was published.");
             }
         }
-        Optional<Catalog> index = catalog.catalog();
+        Optional<Catalog> index = readable(catalog.catalog());
         if (index.isEmpty()) return;
         List<String> holders = Stream.concat(
                 index.get().plugins().stream().filter(p -> p.formerly().stream().anyMatch(repo::equalsIgnoreCase))

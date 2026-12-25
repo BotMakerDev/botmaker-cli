@@ -14,11 +14,13 @@ import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -99,8 +101,33 @@ class GitHubFactsTest {
     void anEntryGitHubDidNotServeIsNotUnlisted() {
         EntryPath path = EntryPath.parse(EntryPath.plugin(REPO)).orElseThrow();
         CatalogPr.Reader catalog = CatalogPr.Reader.of(facts);
-        assertEquals(Optional.empty(), catalog.listed(path));
+        assertEquals(new Fetched.Absent<>(), catalog.listed(path));
         answers.put("/" + CatalogPr.REPO + "/main/" + path.path(), new Answer(500, "later"));
         assertThrows(UncheckedIOException.class, () -> catalog.listed(path));
+    }
+
+    /** Nor one this version cannot read, nor an index over the limit: each says why. */
+    @Test
+    void aCatalogFileThatCannotBeReadIsNotAbsent() {
+        EntryPath path = EntryPath.parse(EntryPath.plugin(REPO)).orElseThrow();
+        CatalogPr.Reader catalog = CatalogPr.Reader.of(facts);
+        String entry = "/" + CatalogPr.REPO + "/main/" + path.path();
+        String index = "/" + CatalogPr.REPO + "/main/" + Catalog.FILE;
+        for (String text : List.of("{\"repo\":\"" + REPO + "\",\"releases\":[],\"newer\":1}", "{\"repo\":", "null", "")) {
+            answers.put(entry, new Answer(200, text));
+            assertTrue(why(catalog.listed(path)).startsWith(path.path() + " cannot be read"), text);
+        }
+        answers.put(entry, new Answer(200, FakeFacts.pluginJson(REPO, "v1")));
+        assertEquals(REPO, catalog.listed(path).found().orElseThrow().repo());
+
+        assertEquals(new Fetched.Absent<>(), catalog.catalog());
+        answers.put(index, new Answer(200, "<html>"));
+        assertTrue(why(catalog.catalog()).startsWith(Catalog.FILE + " cannot be read"));
+        answers.put(index, new Answer(200, new byte[2 * 1024 * 1024 + 1]));
+        assertTrue(why(catalog.catalog()).contains("over 2 MB"));
+    }
+
+    private static String why(Fetched<?> file) {
+        return assertInstanceOf(Fetched.Unreadable.class, file).why();
     }
 }
