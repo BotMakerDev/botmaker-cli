@@ -181,7 +181,7 @@ class CoreActsTest {
         @Override
         public CoreTools tools(boolean startsOne) {
             starting.add(startsOne);
-            return (tool, arguments) -> {
+            return (tool, arguments, wait) -> {
                 calls.add(tool + " " + arguments);
                 // A started core answers its status whatever the quit said.
                 return tool.equals("core_status") ? new CoreTools.Answer("core 1.3.0", false) : answer;
@@ -209,7 +209,7 @@ class CoreActsTest {
         Fake core = new Fake(true, null) {
             @Override
             public CoreTools tools(boolean startsOne) {
-                return (tool, arguments) -> {
+                return (tool, arguments, wait) -> {
                     throw new IOException("the bridge to BotMaker's core ended");
                 };
             }

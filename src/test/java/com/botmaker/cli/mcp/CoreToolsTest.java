@@ -5,9 +5,11 @@ package com.botmaker.cli.mcp;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,6 +23,21 @@ class CoreToolsTest {
         CoreTools.Answer answer = tools.call("reload_plugins", Map.of());
         assertTrue(answer.error() && answer.unreached(), answer.toString());
         assertTrue(answer.text().startsWith("BotMaker's core is not running"), answer.text());
+    }
+
+    /** As long as the core's own clients wait for the same work. */
+    @Test
+    void aCallWaitsAsLongAsItsToolMayTake() {
+        assertEquals(Duration.ofMinutes(10), longest("open_project", Map.of("path", "/bots/a")));
+        assertEquals(Duration.ofMinutes(10), longest("reload_plugins", Map.of()));
+        assertEquals(Duration.ofMinutes(5), longest("run_bot", Map.of("runs", 3)));
+        assertEquals(Duration.ofSeconds(60), longest("run_bot", Map.of("project", "/bots/a")));
+        assertEquals(Duration.ofSeconds(60), longest("read_trace", Map.of()));
+        assertEquals(Duration.ofMinutes(15), CoreTools.Wait.PLUGIN.longest());
+    }
+
+    private static Duration longest(String tool, Map<String, Object> arguments) {
+        return CoreTools.Wait.of(tool, arguments).longest();
     }
 
     @Test

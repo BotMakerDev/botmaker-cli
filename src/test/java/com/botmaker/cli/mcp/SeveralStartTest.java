@@ -33,7 +33,7 @@ class SeveralStartTest {
         }
 
         @Override
-        public Answer call(String tool, Map<String, Object> arguments) {
+        public Answer call(String tool, Map<String, Object> arguments, Wait wait) {
             if (tool.equals("open_project")) return new Answer("Opened farm.", false);
             runBot.add(arguments);
             int asked = (int) arguments.get("runs");

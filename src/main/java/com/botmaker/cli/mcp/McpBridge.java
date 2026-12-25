@@ -16,6 +16,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -407,13 +409,29 @@ public final class McpBridge {
             } catch (NotSent gone) {
                 // The core it went to is gone, and never had it: the next one, found or started, gets it.
                 dropped(now);
-            } catch (IOException unreachable) {
+            } catch (IOException broke) {
                 dropped(now);
-                down(message);
+                broken(message, broke);
                 return;
             }
         }
         down(message);
+    }
+
+    /** What a request gets that a core was sent and gave no answer to: why, never that no core runs. */
+    private void broken(ObjectNode message, IOException broke) throws IOException {
+        String why = "The call to BotMaker's core broke: "
+                + (broke.getMessage() == null ? broke.toString() : broke.getMessage()) + ".";
+        switch (message.path("method").asText()) {
+            case "tools/list" -> reply(message, startAlone());
+            case "tools/call" -> reply(message, toolText(why + " The call may have been carried out.", true));
+            default -> error(message, why);
+        }
+    }
+
+    /** The tool list while no core gives one. */
+    private JsonNode startAlone() {
+        return json.createObjectNode().set("tools", json.createArrayNode().add(startTool()));
     }
 
     /** Whether {@code message} calls a tool on the bot the session works on, naming none. */
@@ -528,8 +546,7 @@ public final class McpBridge {
             why = startFailed != null ? startFailed : DOWN;
         }
         switch (message.path("method").asText()) {
-            case "tools/list" -> reply(message, json.createObjectNode().set("tools", json.createArrayNode()
-                    .add(startTool())));
+            case "tools/list" -> reply(message, startAlone());
             case "tools/call" -> {
                 ObjectNode answer = toolText(why, true);
                 // Told apart from a tool's own refusal by an in-process client (CoreTools.Answer.unreached).
@@ -825,13 +842,16 @@ public final class McpBridge {
                 response.body().close();
                 if (status == 404 && now.session() != null) throw new SessionLost();
                 // 401 after the token changed, or Studio failing: the next connect reads mcp.json again.
-                throw new IOException("Studio answered HTTP " + status);
+                throw new IOException("it answered HTTP " + status);
             }
             JsonNode answer = answerTo(request, response, null);
             if (answer == null && request.has("id")) {
-                throw new IOException("Studio answered HTTP " + response.statusCode() + " and no result");
+                throw new IOException("it answered HTTP " + response.statusCode() + " and no result");
             }
             return answer;
+        } catch (ConnectException refused) {
+            // Gone since it proved itself: it never had the request.
+            throw new NotSent(refused);
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             throw new IOException("stopped");
@@ -923,6 +943,9 @@ public final class McpBridge {
                 }
             }
             return data.isEmpty() ? null : json.readTree(data.toString());
+        } catch (UncheckedIOException cut) {
+            // How a stream of lines tells that its connection ended early.
+            throw cut.getCause();
         }
     }
 

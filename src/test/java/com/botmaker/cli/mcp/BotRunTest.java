@@ -189,7 +189,7 @@ class BotRunTest {
         }
 
         @Override
-        public synchronized Answer call(String tool, Map<String, Object> arguments) {
+        public synchronized Answer call(String tool, Map<String, Object> arguments, Wait wait) {
             calls.add(new Call(tool, arguments));
             if (tool.equals(refuse)) return new Answer("refused " + tool, true);
             return switch (tool) {

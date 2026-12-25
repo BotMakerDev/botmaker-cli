@@ -123,7 +123,7 @@ public final class ToolRun {
     }
 
     private int call(Operations.Operation operation, Optional<Path> bot) throws IOException {
-        CoreTools.Answer answer = tools.call(operation.call(), named(bot));
+        CoreTools.Answer answer = tools.callPlugin(operation.call(), named(bot));
         (answer.error() ? err : out).println(answer.text());
         return answer.error() ? End.FAILED.code() : End.DONE.code();
     }

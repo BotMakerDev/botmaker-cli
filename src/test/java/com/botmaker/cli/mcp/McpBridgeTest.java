@@ -318,6 +318,38 @@ class McpBridgeTest {
         assertEquals(List.of("open_project /bots/a", "open_project /bots/b", "run_state "), studio.calls);
     }
 
+    /** The core had the call: what broke is said, it is not made again, and it is not told as a missing core. */
+    @Test
+    void aCallThatBrokeAfterItWasSentSaysItMayHaveBeenCarriedOut() throws Exception {
+        initialized();
+        studio.cut.add("/bots/cut");
+        studio.cutHalfway.add("/bots/halfway");
+        studio.broken.add("/bots/broken");
+
+        int id = 2;
+        for (String path : List.of("/bots/cut", "/bots/halfway", "/bots/broken")) {
+            JsonNode failed = call(id++, "run_bot", "{\"path\":\"" + path + "\"}");
+            String text = failed.at("/result/content/0/text").asText();
+            assertTrue(failed.at("/result/isError").asBoolean(), failed.toString());
+            assertTrue(text.endsWith("The call may have been carried out."), failed.toString());
+            assertFalse(text.contains("not running"), text);
+            assertFalse(failed.at("/result/_meta").has(McpBridge.UNREACHED), failed.toString());
+            if (path.equals("/bots/broken")) assertTrue(text.contains("HTTP 500"), text);
+        }
+        assertEquals(List.of("run_bot /bots/cut", "run_bot /bots/halfway", "run_bot /bots/broken"), studio.calls,
+                "each made once");
+        assertFalse(call(id, "run_state", "{}").at("/result/isError").asBoolean(), "the next call goes through");
+    }
+
+    @Test
+    void aListThatBrokeStillOffersToStartStudio() throws Exception {
+        initialized();
+        studio.brokenList = true;
+        send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+        JsonNode listed = answer(2);
+        assertEquals(McpBridge.START, listed.at("/result/tools/0/name").asText(), listed.toString());
+    }
+
     /** start_studio's sandbox core never opens the bots of the core left behind. */
     @Test
     void anotherCoresFolderGetsNoneOfTheBots(@TempDir Path sandbox) throws Exception {
@@ -438,6 +470,12 @@ class McpBridgeTest {
         final Set<String> failing = ConcurrentHashMap.newKeySet();
         /** The paths a call gets no answer for, only an HTTP error. */
         final Set<String> broken = ConcurrentHashMap.newKeySet();
+        /** The paths whose call is taken and its connection closed, with no answer. */
+        final Set<String> cut = ConcurrentHashMap.newKeySet();
+        /** The paths whose call is taken and its connection closed in the middle of the answer. */
+        final Set<String> cutHalfway = ConcurrentHashMap.newKeySet();
+        /** Whether {@code tools/list} gets an HTTP error. */
+        volatile boolean brokenList;
 
         FakeStudio(int port, String session) throws IOException {
             this.session = session;
@@ -489,8 +527,21 @@ class McpBridgeTest {
             }
             String path = request.at("/params/arguments/path").asText();
             if (method.equals("tools/call")) calls.add(request.at("/params/name").asText() + " " + path);
-            if (broken.contains(path)) {
+            if (broken.contains(path) || brokenList && method.equals("tools/list")) {
                 reply(exchange, 500, null, "");
+                return;
+            }
+            if (cut.contains(path)) {
+                exchange.close();
+                return;
+            }
+            if (cutHalfway.contains(path)) {
+                exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+                // More than is written: a chunked answer would be ended properly by the close.
+                exchange.sendResponseHeaders(200, 1000);
+                exchange.getResponseBody().write("event: message\ndata: {".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                exchange.close();
                 return;
             }
             String result = switch (method) {

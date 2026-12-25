@@ -32,6 +32,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A file GitHub did not serve is no longer taken for a missing one.** The catalog's index keeps a bot's row when a pom
   could not be read, and a publish stops with "could not reach GitHub" instead of treating a listed entry as a new one.
   `unpublish`, `yank` and the advisory commands say the same instead of "not listed, or GitHub did not answer".
+- **A command waits for the core as long as the work may take.** Opening a bot and reloading its plugins get 10 minutes,
+  since libraries may be downloaded, `bot run --runs` 5, and a plugin's tool (`botmaker tool`) 15. Each was given up
+  after 60 seconds, while the core went on with it.
+- `mcp-bridge`: a call that breaks after the core was sent it says why, and that it may have been carried out. It was
+  answered as "BotMaker's core is not running", which invites a second call.
 - `plugin migrate`, run from a repository whose plugin is one of its modules, writes, drops and restores in that module.
   It looked for the sources beside the repository's own pom and found none.
 

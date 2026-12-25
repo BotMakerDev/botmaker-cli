@@ -172,12 +172,15 @@ class ToolRunTest {
         }
 
         @Override
-        public Answer call(String tool, Map<String, Object> arguments) {
+        public Answer call(String tool, Map<String, Object> arguments, Wait wait) {
             calls.add(new Call(tool, arguments));
             return switch (tool) {
                 case "operations" -> new Answer(listing, false);
                 case "open_project" -> new Answer("Opened.", false);
-                default -> reply;
+                default -> {
+                    assertEquals(Wait.PLUGIN, wait, tool + " is a plugin's");
+                    yield reply;
+                }
             };
         }
     }

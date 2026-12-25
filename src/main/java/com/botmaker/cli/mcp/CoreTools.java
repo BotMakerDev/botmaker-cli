@@ -45,8 +45,49 @@ public interface CoreTools extends AutoCloseable {
         }
     }
 
-    /** Calls {@code tool} with {@code arguments} and waits for its answer. */
-    Answer call(String tool, Map<String, Object> arguments) throws IOException;
+    /** Calls {@code tool} with {@code arguments} and waits for its answer, {@code wait} at most. */
+    Answer call(String tool, Map<String, Object> arguments, Wait wait) throws IOException;
+
+    /** Calls {@code tool}, one of the core's own, and waits as long as it may take. */
+    default Answer call(String tool, Map<String, Object> arguments) throws IOException {
+        return call(tool, arguments, Wait.of(tool, arguments));
+    }
+
+    /** Calls {@code tool}, a plugin's, which may work for longer. */
+    default Answer callPlugin(String tool, Map<String, Object> arguments) throws IOException {
+        return call(tool, arguments, Wait.PLUGIN);
+    }
+
+    /** The longest a call waits for its answer, by what the core does before it gives one. */
+    enum Wait {
+        /** The bot's libraries may have to be downloaded: the core's {@code CoreClient.OPEN_TIMEOUT}. */
+        LIBRARIES(Duration.ofMinutes(10)),
+        /** The bot is compiled before its runs start: the core's {@code CoreClient.SEVERAL_TIMEOUT}. */
+        SEVERAL_RUNS(Duration.ofMinutes(5)),
+        /** A plugin's tool works as long as it needs: the core's {@code ServedTools.CALL_TIMEOUT}. */
+        PLUGIN(Duration.ofMinutes(15)),
+        /** The rest answers at once, but a core being started takes up to 30 s ({@code CoreProcess.WAIT}). */
+        ANSWER(Duration.ofSeconds(60));
+
+        private final Duration longest;
+
+        Wait(Duration longest) {
+            this.longest = longest;
+        }
+
+        Duration longest() {
+            return longest;
+        }
+
+        /** The wait of the core's own {@code tool}, called with {@code arguments}. */
+        static Wait of(String tool, Map<String, Object> arguments) {
+            return switch (tool) {
+                case "open_project", "reload_plugins" -> LIBRARIES;
+                case "run_bot" -> arguments.containsKey("runs") ? SEVERAL_RUNS : ANSWER;
+                default -> ANSWER;
+            };
+        }
+    }
 
     /**
      * The tools of BotMaker's core on this computer, through an in-process {@link McpBridge}: the core is found, or
@@ -80,11 +121,6 @@ public interface CoreTools extends AutoCloseable {
         private final LinkedBlockingQueue<byte[]> lines = new LinkedBlockingQueue<>();
         private final Map<String, CompletableFuture<JsonNode>> waiting = new ConcurrentHashMap<>();
         private final AtomicLong ids = new AtomicLong();
-        /**
-         * The longest a call waits: a core being started takes up to 30 s ({@code CoreProcess.WAIT}), and the run
-         * tools this calls answer at once.
-         */
-        private static final Duration CALL_WAIT = Duration.ofSeconds(60);
         /** The longest {@link #close} waits for the bridge to delete its session. */
         private static final Duration CLOSE_WAIT = Duration.ofSeconds(5);
         private final Thread relay;
@@ -107,7 +143,7 @@ public interface CoreTools extends AutoCloseable {
         }
 
         @Override
-        public Answer call(String tool, Map<String, Object> arguments) throws IOException {
+        public Answer call(String tool, Map<String, Object> arguments, Wait wait) throws IOException {
             String id = "run-" + ids.incrementAndGet();
             ObjectNode request = JSON.createObjectNode().put("jsonrpc", "2.0").put("id", id).put("method", "tools/call");
             request.putObject("params").put("name", tool).set("arguments", JSON.valueToTree(arguments));
@@ -117,9 +153,10 @@ public interface CoreTools extends AutoCloseable {
             lines.add((JSON.writeValueAsString(request) + "\n").getBytes(StandardCharsets.UTF_8));
             JsonNode reply;
             try {
-                reply = answer.get(CALL_WAIT.toSeconds(), TimeUnit.SECONDS);
+                reply = answer.get(wait.longest().toSeconds(), TimeUnit.SECONDS);
             } catch (TimeoutException e) {
-                throw new IOException(tool + " got no answer within " + CALL_WAIT.toSeconds() + " s");
+                throw new IOException(tool + " got no answer within " + wait.longest().toSeconds()
+                        + " s; it may still go on in the core");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted waiting for " + tool);
