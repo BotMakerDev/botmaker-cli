@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   plugin meant to have no library says `<botmaker.library>none</botmaker.library>` in its pom; it passes, and the answer
   says nothing is compared.
 - `unpublish` accepts an admin of the catalog, as `yank` does.
+- `core pilot --help` names BotMaker's relay, the way `--transport` takes until another is picked.
 - **The catalog's check runs a plugin's checks in a process of its own**, for at most 10 minutes.
 - `plugin new` refuses a name that is no repository name, and `bot new` a name or package that Java cannot carry (`2fa`,
   `com.new`).

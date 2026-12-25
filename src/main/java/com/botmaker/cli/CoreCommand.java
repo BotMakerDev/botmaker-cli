@@ -219,8 +219,8 @@ final class CoreCommand implements Callable<Integer> {
         @CommandLine.Parameters(index = "0", arity = "0..1", defaultValue = "status",
                 description = "status (default), start, stop or reset.")
         private String act;
-        @Option(names = "--transport", description = "For start: tailnet, funnel, quick-tunnel or lan. Funnel and "
-                + "quick-tunnel are public internet; the way is remembered.")
+        @Option(names = "--transport", description = "For start: relay (until another is picked), tailnet, funnel, "
+                + "quick-tunnel or lan. Funnel and quick-tunnel are public internet; the way is remembered.")
         private String transport;
 
         @Override

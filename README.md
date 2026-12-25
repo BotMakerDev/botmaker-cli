@@ -71,9 +71,20 @@ disagree, `--help` is right.
 same way, and each spells its noun. The plugin verbs once sat at the top level (`botmaker new`, `validate`,
 `run`, `publish`); typing one of those tells you where it went and runs nothing.
 
-Two more verbs belong to the tool rather than to either noun: `doctor` and `completion`. The cross-module
-release left for [sluice](https://github.com/BotMakerDev/sluice) on 2026-11-13; `botmaker release` says so and
-runs nothing.
+The other commands belong to neither noun; the
+[command's page](https://botmakerdev.github.io/docs/reference/cli/) has their options:
+
+| Command | What it does |
+|---|---|
+| `doctor` | checks the tools the other commands need |
+| `completion` | prints the shell completion script |
+| `core` | BotMaker's core: what it holds, its dashboard, start, quit, open a project, the Remote Pilot |
+| `tool` | runs a plugin's operation: one of its assistant tools, or one of its runs |
+| `reports` | counts a bot's reported problems, from its GitHub issues or from run logs |
+| `mcp-bridge`, `mcp install`, `ai` | give an AI tool BotMaker's MCP tools |
+| `studio` | starts Studio, updates it, or says where it is |
+| `update` | replaces this `botmaker` with the latest release |
+| `advisory` | files, extends or withdraws a security advisory (the catalog's admins) |
 
 ## `botmaker plugin` — about a plugin
 
@@ -135,6 +146,12 @@ the coordinate JitPack serves for the repository, which a local run cannot know.
 **And a pass is never a safety claim.** A plugin runs arbitrary code inside Studio's process. Every check
 here asks whether a plugin *works*.
 
+### `botmaker plugin check`, `fix`, `migrate`
+
+`check` lists what the plugin's glue leaves out of its library, `fix` writes it. `migrate` lists each member deprecated,
+gone or changed since the last release, and offers to write its `@Migrate` rule, to drop it, or to put it back. Each
+exits 1 while something stays open.
+
 ### `botmaker plugin run`
 
 `mvn install` into `~/.m2`, add the coordinate to one bot project's pom, launch Studio. **No tag is pushed
@@ -161,6 +178,7 @@ botmaker plugin publish minor            # v1.2.3 → v1.3.0; `major` too
 botmaker plugin publish --tag v2.0.0     # the version exactly; one released already is listed as it is
 botmaker plugin publish --dry-run        # check and say what would be listed; tag nothing
 botmaker plugin unpublish --repo me/discord-notifier [--release v1.2.3]   # the whole entry, or one release
+botmaker plugin yank --repo me/discord-notifier --release v1.2.3 --reason "…"   # pull one release, or --undo
 botmaker plugin list                     # what catalog.json lists, with ranks
 ```
 
@@ -198,15 +216,16 @@ from being a bot (**Project ▸ Plugins & Libraries…** in Studio). The reposit
 no hand-edited XML.
 
 `--from` **clones** the bot at its newest GitHub Release (`--tag` for another), starts branch `main` there
-and names the remote `original` — what Studio's Browse Bots does. Nothing is renamed, so the author's later
+and names the remote `upstream` — what Studio's Browse Bots does. Nothing is renamed, so the author's later
 releases merge in (Studio's *Get vX.Y*), and the remote is the only record of where it came from. A bot runs
 its author's code on your computer: read it before you run it.
 
-### `botmaker bot publish`, `unpublish`, `list`
+### `botmaker bot publish`, `unpublish`, `yank`, `list`
 
 ```bash
 botmaker bot publish [patch|minor|major]            # in the bot's folder; --tag, --dry-run as for a plugin
 botmaker bot unpublish --repo me/farmbot [--release v1.0.0]
+botmaker bot yank --repo me/farmbot --release v1.0.0 --reason "…"   # or --undo
 botmaker bot list
 ```
 
@@ -216,7 +235,8 @@ tags, releases and opens the catalog's pull request appending the release to `bo
 with no `origin` gets its repository created, named after the folder (`--repo` names another), and one that is
 not a git repository yet is initialised and committed. The description and the topics are the repository's own,
 read by the catalog. `unpublish` opens the pull request removing the entry, or one release of it, and keeps the
-repository; `list` prints what `catalog.json` lists, with ranks.
+repository; `yank` opens the one that marks a release as pulled: it stays on record, Studio offers it to nobody new and
+shows the reason to whoever is on it. `list` prints what `catalog.json` lists, with ranks.
 
 ## `botmaker doctor` — the tools everything else needs
 
