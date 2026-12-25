@@ -255,7 +255,7 @@
 
             <!--
               The JitPack build a plugin carries (JitpackFiles): this module's own .jitpack/build.sh and statx.c,
-              which the release's JitpackScriptGate keeps identical to the umbrella's tools/jitpack/build.sh, put
+              which the release's jitpack-script gate keeps identical to the umbrella's tools/jitpack/build.sh, put
               in this jar beside the jitpack.yml in src/main/resources. `plugin new` writes them and `plugin
               publish` refreshes them, so a plugin builds on JitPack the way every BotMaker module does.
             -->
