@@ -59,6 +59,14 @@ public record GlueStep(GlueKind kind, String step, String type, List<Member> mem
         Objects.requireNonNull(file, "file");
     }
 
+    /** The step by its name in the contract; {@link StepName#UNKNOWN} for a kind whose names are the plugin's own. */
+    public StepName named() {
+        return switch (kind) {
+            case TYPES, CALL_FACTS, PALETTE -> StepName.fromId(step);
+            default -> StepName.UNKNOWN;
+        };
+    }
+
     /** The declaration steps whose holders are values; every other but types and palette is a window's. */
     private static final Set<String> VALUE_STEPS = Set.of("values", "pools");
     private static final Set<String> EDITABLE_STEPS = Set.of("types", "palette");
@@ -167,7 +175,7 @@ public record GlueStep(GlueKind kind, String step, String type, List<Member> mem
                     return;
                 }
                 List<Member> named = references(arguments);
-                String type = name.equals("offer") ? literal(arguments).orElse("")
+                String type = name.equals(StepName.OFFER.id()) ? literal(arguments).orElse("")
                         : named.isEmpty() ? "" : named.getFirst().owner();
                 steps.add(new GlueStep(GlueKind.PALETTE, name, type, named, words(arguments), file, line));
             } else if (owner.equals(PluginDeclaration.class.getName()) && !EDITABLE_STEPS.contains(name)) {

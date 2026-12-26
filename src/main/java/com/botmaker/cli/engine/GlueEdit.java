@@ -266,7 +266,8 @@ public sealed interface GlueEdit {
         }
 
         public String shown() {
-            return "remove-fact " + point.step() + " " + Point.simpleName(point.owner()) + " " + point.calls().stream()
+            return "remove-fact " + point.step().id() + " " + Point.simpleName(point.owner()) + " "
+                    + point.calls().stream()
                     .map(c -> person(c.id())).collect(Collectors.joining(" "));
         }
     }
@@ -285,7 +286,8 @@ public sealed interface GlueEdit {
         }
 
         public String shown() {
-            return "add-fact " + point.step() + " " + Point.simpleName(point.owner()) + " " + point.calls().stream()
+            return "add-fact " + point.step().id() + " " + Point.simpleName(point.owner()) + " "
+                    + point.calls().stream()
                     .map(c -> person(c.id())).collect(Collectors.joining(" "));
         }
     }

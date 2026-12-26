@@ -31,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Removed, used by nothing: `Checks.LEFT_TO_THE_CATALOG`, `DerivedFacts.read`.
 - A publish that is refused says which refusal it is (`Refusal.Why`, on `Publish.Outcome.Refused` too), so a caller
   with words of its own reads no message.
+- A glue step's name is a `StepName` in `com.botmaker.cli.engine`, and a catalog change's status a
+  `ListingPolicy.Status`; both were plain text.
 
 ### Fixed
 

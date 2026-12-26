@@ -20,48 +20,49 @@ public sealed interface Point {
     String owner();
 
     /** The {@code CallSchema} step that states it. */
-    String step();
+    StepName step();
 
     /** The step's calls, in its order. */
     List<LibraryMember> calls();
 
     /** Setting one of {@code calls} takes the others off. */
     record Exclusive(String owner, List<LibraryMember> calls) implements Point {
-        public String step() {
-            return "exclusive";
+        public StepName step() {
+            return StepName.EXCLUSIVE;
         }
     }
 
     /** The first call is written after the rest, and goes when they are gone. */
     record After(String owner, List<LibraryMember> calls) implements Point {
-        public String step() {
-            return "after";
+        public StepName step() {
+            return StepName.AFTER;
         }
     }
 
     /** Setting the first call sets the rest. */
     record Implies(String owner, List<LibraryMember> calls) implements Point {
-        public String step() {
-            return "implies";
+        public StepName step() {
+            return StepName.IMPLIES;
         }
     }
 
     /** One factory turns into the other, its arguments kept. */
     record Converts(String owner, List<LibraryMember> calls) implements Point {
-        public String step() {
-            return "converts";
+        public StepName step() {
+            return StepName.CONVERTS;
         }
     }
 
     /** Setting the first call takes the rest off. */
     record ClearedOn(String owner, List<LibraryMember> calls) implements Point {
-        public String step() {
-            return "clearedOn";
+        public StepName step() {
+            return StepName.CLEARED_ON;
         }
     }
 
     /** The schema steps a point is, as {@link #step()} names them, in the order a window offers them. */
-    List<String> STEPS = List.of("exclusive", "after", "implies", "converts", "clearedOn");
+    List<StepName> STEPS = List.of(StepName.EXCLUSIVE, StepName.AFTER, StepName.IMPLIES, StepName.CONVERTS,
+            StepName.CLEARED_ON);
 
     /**
      * The point {@code step} states on {@code owner}'s schema over {@code calls}, as a window builds one from what its
@@ -69,18 +70,20 @@ public sealed interface Point {
      *
      * @throws IllegalArgumentException a step not in {@link #STEPS}, or calls a point of that step cannot take
      */
-    static Point of(String step, String owner, List<LibraryMember> calls) {
-        if (calls.size() < 2 || step.equals("converts") && calls.size() != 2) {
-            throw new IllegalArgumentException("'" + step + "' takes " + (step.equals("converts") ? "two calls"
-                    : "two calls or more"));
+    static Point of(StepName step, String owner, List<LibraryMember> calls) {
+        if (calls.size() < 2 || step == StepName.CONVERTS && calls.size() != 2) {
+            throw new IllegalArgumentException("'" + step.id() + "' takes "
+                    + (step == StepName.CONVERTS ? "two calls" : "two calls or more"));
         }
         return switch (step) {
-            case "exclusive" -> new Exclusive(owner, calls);
-            case "after" -> new After(owner, calls);
-            case "implies" -> new Implies(owner, calls);
-            case "converts" -> new Converts(owner, calls);
-            case "clearedOn" -> new ClearedOn(owner, calls);
-            default -> throw new IllegalArgumentException("no point step '" + step + "': steps " + STEPS);
+            case EXCLUSIVE -> new Exclusive(owner, calls);
+            case AFTER -> new After(owner, calls);
+            case IMPLIES -> new Implies(owner, calls);
+            case CONVERTS -> new Converts(owner, calls);
+            case CLEARED_ON -> new ClearedOn(owner, calls);
+            case WRITTEN_AS, BUILT_BY, BUILT_AS, OFFER, HIDDEN, LABEL, BY_DEFAULT, ENTRY_POINT, FILLS, UNKNOWN ->
+                    throw new IllegalArgumentException("no point step '" + step.id() + "': steps "
+                            + STEPS.stream().map(StepName::id).toList());
         };
     }
 
@@ -98,24 +101,13 @@ public sealed interface Point {
             throw new IllegalArgumentException("a point is <kind> <type> <call>…, kinds " + KINDS);
         }
         // A shown edit prints the step's own name (clearedOn), so it reads back as the command's word.
-        String kind = words.getFirst().equals("clearedOn") ? "cleared-on" : words.getFirst();
-        if (!List.of("exclusive", "after", "implies", "converts", "cleared-on").contains(kind)) {
-            throw new IllegalArgumentException("no point '" + kind + "': kinds " + KINDS);
+        String word = words.getFirst();
+        StepName step = word.equals("cleared-on") ? StepName.CLEARED_ON : StepName.fromId(word);
+        if (!STEPS.contains(step)) {
+            throw new IllegalArgumentException("no point '" + word + "': kinds " + KINDS);
         }
         LibraryType type = type(words.get(1), library);
-        List<LibraryMember> calls = words.subList(2, words.size()).stream().map(w -> call(w, type, library)).toList();
-        if (calls.size() < 2 || kind.equals("converts") && calls.size() != 2) {
-            throw new IllegalArgumentException("'" + kind + "' takes " + (kind.equals("converts") ? "two calls"
-                    : "two calls or more"));
-        }
-        return switch (kind) {
-            case "exclusive" -> new Exclusive(type.name(), calls);
-            case "after" -> new After(type.name(), calls);
-            case "implies" -> new Implies(type.name(), calls);
-            case "converts" -> new Converts(type.name(), calls);
-            case "cleared-on" -> new ClearedOn(type.name(), calls);
-            default -> throw new IllegalStateException("unreachable: " + kind);
-        };
+        return of(step, type.name(), words.subList(2, words.size()).stream().map(w -> call(w, type, library)).toList());
     }
 
     /**

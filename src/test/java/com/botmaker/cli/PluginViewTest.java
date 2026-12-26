@@ -17,6 +17,7 @@ import com.botmaker.cli.engine.Member;
 import com.botmaker.cli.engine.PluginModel;
 import com.botmaker.cli.engine.Point;
 import com.botmaker.cli.engine.PluginView;
+import com.botmaker.cli.engine.StepName;
 import com.botmaker.plugin.api.catalog.Category;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,9 +57,9 @@ class PluginViewTest {
         assertTrue(shape.file().startsWith("src/main/java/") && shape.line() > 0, shape::toString);
         assertTrue(greeting.members().stream().anyMatch(m -> m.id().name().equals("to")
                 && m.role() == LibraryApi.Role.FACTORY), greeting.members()::toString);
-        Point fact = Point.of("after", greeting.name(), List.of(greeting.members().getFirst(),
+        Point fact = Point.of(StepName.AFTER, greeting.name(), List.of(greeting.members().getFirst(),
                 greeting.members().getLast()));
-        assertEquals("after", fact.step());
+        assertEquals(StepName.AFTER, fact.step());
 
         PluginView.TypeView api = type(view, ".DemoApi");
         GlueStep offer = api.palette().stream().filter(s -> s.step().equals("offer")).findFirst().orElseThrow();

@@ -105,7 +105,7 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
          * about), else hidden (a type reached, or a gap dismissed).
          */
         public PaletteState paletteState(Member member) {
-            boolean hidden = palette.stream().anyMatch(s -> s.step().equals("hidden") && s.members().stream()
+            boolean hidden = palette.stream().anyMatch(s -> s.named() == StepName.HIDDEN && s.members().stream()
                     .anyMatch(m -> m.name().equals(member.name())));
             if (hidden) return PaletteState.HIDDEN;
             if (offer().isPresent()) return PaletteState.OFFERED;
@@ -116,7 +116,7 @@ public record PluginView(List<TypeView> types, List<KindView> byKind, Map<GapKin
         }
 
         private Optional<GlueStep> offer() {
-            return palette.stream().filter(s -> s.step().equals("offer")).findFirst();
+            return palette.stream().filter(s -> s.named() == StepName.OFFER).findFirst();
         }
     }
 

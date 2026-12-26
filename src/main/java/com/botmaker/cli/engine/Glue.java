@@ -154,7 +154,7 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
                     shapes.add(factory);
                 }
             } else if (owner.equals(PaletteSteps.class.getName())) {
-                if (method.getName().equals("offer")) {
+                if (method.getName().equals(StepName.OFFER.id())) {
                     typeLiteral(arguments).ifPresent(offered::add);
                 }
                 for (Object argument : arguments) {
@@ -163,7 +163,7 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
                         continue;
                     }
                     paletteNamed.add(named);
-                    if (method.getName().equals("hidden")) {
+                    if (method.getName().equals(StepName.HIDDEN.id())) {
                         hidden.add(named.owner() + "#" + named.name());
                     }
                 }
@@ -193,7 +193,8 @@ public record Glue(Set<Member> shapes, Set<Member> referenced,Set<Member> called
             String name = method.getName();
             return owner != null && owner.getPackage() != null
                     && owner.getPackage().getName().equals(PluginType.class.getPackageName())
-                    && (name.startsWith("writtenAs") || name.equals("builtBy") || name.equals("builtAs"));
+                    && (name.startsWith(StepName.WRITTEN_AS.id()) || name.equals(StepName.BUILT_BY.id())
+                            || name.equals(StepName.BUILT_AS.id()));
         }
 
         /** Whether {@code type} is the contract's {@code Ref} or implements it; {@link GlueStep} reads refs alike. */

@@ -3,6 +3,7 @@
 
 package com.botmaker.cli.catalog;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
@@ -14,6 +15,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -82,25 +84,56 @@ public final class ListingPolicy {
             + " this pull request's branch was made, so the check read other ranks than main's. Update the branch"
             + " so the check runs again.", Optional.empty(), true);
 
+    /** What a pull request did to one file, by the word GitHub's API says it with. */
+    public enum Status {
+        ADDED("added"),
+        MODIFIED("modified"),
+        REMOVED("removed"),
+        RENAMED("renamed"),
+        COPIED("copied"),
+        /** Any other word, or none: judged as a new file. */
+        UNKNOWN("");
+
+        private final String id;
+
+        Status(String id) {
+            this.id = id;
+        }
+
+        public String id() {
+            return id;
+        }
+
+        /** The status with this id, ignoring case, or {@link #UNKNOWN}; never throws. */
+        @JsonCreator
+        public static Status fromId(String id) {
+            return Arrays.stream(values()).filter(status -> status.id.equalsIgnoreCase(id)).findFirst().orElse(UNKNOWN);
+        }
+    }
+
     /**
      * One changed file, as GitHub's pull request files API reports it.
      *
      * @param previous a renamed file's old path ({@code previous_filename}), else {@code null}
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Change(String path, String status, String previous) {
+    public record Change(String path, Status status, String previous) {
 
-        public Change(String path, String status) {
+        public Change {
+            status = status == null ? Status.UNKNOWN : status;
+        }
+
+        public Change(String path, Status status) {
             this(path, status, null);
         }
 
         boolean renamed() {
-            return "renamed".equalsIgnoreCase(status);
+            return status == Status.RENAMED;
         }
 
         /** Only a change to an entry that exists is unlimited; every other status (added, copied, …) is new. */
         boolean added() {
-            return !"modified".equalsIgnoreCase(status) && !"removed".equalsIgnoreCase(status);
+            return status != Status.MODIFIED && status != Status.REMOVED;
         }
     }
 
@@ -156,8 +189,8 @@ public final class ListingPolicy {
         List<String> paths;
         if (changes.size() == 1 && changes.getFirst().renamed()) {
             paths = List.of(String.valueOf(changes.getFirst().previous()), changes.getFirst().path());
-        } else if (changes.size() == 2 && changes.stream().anyMatch(c -> "removed".equalsIgnoreCase(c.status()))
-                && changes.stream().anyMatch(c -> "added".equalsIgnoreCase(c.status()))) {
+        } else if (changes.size() == 2 && changes.stream().anyMatch(c -> c.status() == Status.REMOVED)
+                && changes.stream().anyMatch(c -> c.status() == Status.ADDED)) {
             paths = changes.stream().map(Change::path).toList();
         } else {
             return false;
@@ -181,7 +214,7 @@ public final class ListingPolicy {
                     + facts.changes().size() + ".");
         }
         Change change = facts.changes().getFirst();
-        if (Publishers.FILE.equals(change.path()) && "modified".equalsIgnoreCase(change.status())) {
+        if (Publishers.FILE.equals(change.path()) && change.status() == Status.MODIFIED) {
             // Two rank changes on different lines merge cleanly into a file neither check saw: no admin left, an
             // id twice, or an admin demoted since. So only one made on main's own copy, by an admin of main's own
             // copy, merges: the check read the ranks main had when it ran, which need not be either.
@@ -189,13 +222,13 @@ public final class ListingPolicy {
                     ? Decision.of(Kind.MERGE, "changes the ranks; the check passed it as an admin's.")
                     : STALE_PUBLISHERS;
         }
-        if (Advisory.idOf(change.path()).isPresent() && !"removed".equalsIgnoreCase(change.status())
+        if (Advisory.idOf(change.path()).isPresent() && change.status() != Status.REMOVED
                 && !change.renamed()) {
             // The check passed it only as an admin's, by the ranks it read: an admin on main now keeps it sound.
             return facts.authorAdmin() ? Decision.of(Kind.MERGE, "files or changes an advisory; the check passed it"
                     + " as an admin's.") : STALE_PUBLISHERS;
         }
-        if (EntryPath.parse(change.path()).isEmpty() || "renamed".equalsIgnoreCase(change.status())) {
+        if (EntryPath.parse(change.path()).isEmpty() || change.renamed()) {
             return Decision.of(Kind.HOLD, change.path() + " is not one entry file added, changed or removed.");
         }
         // The check may have passed it as an admin's, by ranks main has since changed: an admin demoted after

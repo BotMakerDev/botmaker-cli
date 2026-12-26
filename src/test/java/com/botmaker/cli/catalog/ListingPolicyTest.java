@@ -3,6 +3,8 @@
 
 package com.botmaker.cli.catalog;
 
+import com.botmaker.cli.catalog.ListingPolicy.Change;
+import com.botmaker.cli.catalog.ListingPolicy.Status;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -17,13 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ListingPolicyTest {
 
     private static final Instant NOW = Instant.parse("2026-10-23T18:00:00Z");
-    private static final ListingPolicy.Change NEW_BOT = new ListingPolicy.Change("bots/somedev__firestone.json", "added");
+    private static final Change NEW_BOT = new Change("bots/somedev__firestone.json", Status.ADDED);
 
     @Test
     void a_green_single_entry_merges() {
         assertEquals(ListingPolicy.Kind.MERGE, decide(true, List.of(NEW_BOT), List.of()).decision());
         assertEquals(ListingPolicy.Kind.MERGE, decide(true,
-                List.of(new ListingPolicy.Change("plugins/BotMakerDev__botmaker-sdk.json", "removed")), List.of()).decision());
+                List.of(new Change("plugins/BotMakerDev__botmaker-sdk.json", Status.REMOVED)), List.of()).decision());
     }
 
     @Test
@@ -34,11 +36,11 @@ class ListingPolicyTest {
     @Test
     void anything_but_one_entry_path_holds() {
         assertEquals(ListingPolicy.Kind.HOLD, decide(true, List.of(NEW_BOT,
-                new ListingPolicy.Change("bots/somedev__other.json", "added")), List.of()).decision());
+                new Change("bots/somedev__other.json", Status.ADDED)), List.of()).decision());
         assertEquals(ListingPolicy.Kind.HOLD, decide(true,
-                List.of(new ListingPolicy.Change(".github/workflows/index.yml", "modified")), List.of()).decision());
+                List.of(new Change(".github/workflows/index.yml", Status.MODIFIED)), List.of()).decision());
         assertEquals(ListingPolicy.Kind.HOLD, decide(true,
-                List.of(new ListingPolicy.Change("bots/somedev__firestone.json", "renamed")), List.of()).decision());
+                List.of(new Change("bots/somedev__firestone.json", Status.RENAMED)), List.of()).decision());
     }
 
     @Test
@@ -46,13 +48,13 @@ class ListingPolicyTest {
         String from = "bots/somedev__firestone.json";
         String to = "bots/newdev__firestone2.json";
         assertEquals(ListingPolicy.Kind.MERGE, decide(true,
-                List.of(new ListingPolicy.Change(to, "renamed", from)), List.of()).decision());
-        assertEquals(ListingPolicy.Kind.MERGE, decide(true, List.of(new ListingPolicy.Change(from, "removed"),
-                new ListingPolicy.Change(to, "added")), List.of()).decision(), "GitHub saw no rename");
+                List.of(new Change(to, Status.RENAMED, from)), List.of()).decision());
+        assertEquals(ListingPolicy.Kind.MERGE, decide(true, List.of(new Change(from, Status.REMOVED),
+                new Change(to, Status.ADDED)), List.of()).decision(), "GitHub saw no rename");
         assertEquals(ListingPolicy.Kind.HOLD, decide(false,
-                List.of(new ListingPolicy.Change(to, "renamed", from)), List.of()).decision(), "a red check holds");
-        assertEquals(ListingPolicy.Kind.HOLD, decide(true, List.of(new ListingPolicy.Change(
-                "plugins/newdev__firestone2.json", "renamed", from)), List.of()).decision(), "a bot is no plugin");
+                List.of(new Change(to, Status.RENAMED, from)), List.of()).decision(), "a red check holds");
+        assertEquals(ListingPolicy.Kind.HOLD, decide(true, List.of(new Change(
+                "plugins/newdev__firestone2.json", Status.RENAMED, from)), List.of()).decision(), "a bot is no plugin");
     }
 
     @Test
@@ -70,36 +72,36 @@ class ListingPolicyTest {
     @Test
     void a_copied_entry_counts_as_new() {
         assertEquals(ListingPolicy.Kind.WAIT, decide(true,
-                List.of(new ListingPolicy.Change("bots/somedev__firestone.json", "copied")),
+                List.of(new Change("bots/somedev__firestone.json", Status.COPIED)),
                 List.of(NOW, NOW, NOW)).decision());
     }
 
     @Test
     void an_update_is_never_limited() {
         assertEquals(ListingPolicy.Kind.MERGE, decide(true,
-                List.of(new ListingPolicy.Change("bots/somedev__firestone.json", "modified")),
+                List.of(new Change("bots/somedev__firestone.json", Status.MODIFIED)),
                 List.of(NOW, NOW, NOW)).decision());
     }
 
     @Test
     void a_publishers_change_merges_without_the_daily_limit() {
         assertEquals(ListingPolicy.Kind.MERGE, decide(true,
-                List.of(new ListingPolicy.Change(Publishers.FILE, "modified")), List.of(NOW, NOW, NOW)).decision());
-        ListingPolicy.Decision stale = decide(List.of(new ListingPolicy.Change(Publishers.FILE, "modified")),
+                List.of(new Change(Publishers.FILE, Status.MODIFIED)), List.of(NOW, NOW, NOW)).decision());
+        ListingPolicy.Decision stale = decide(List.of(new Change(Publishers.FILE, Status.MODIFIED)),
                 false, true);
         assertEquals(ListingPolicy.Kind.HOLD, stale.decision(), "main's publishers.json moved since the branch");
         assertTrue(stale.announce(), "the author is told: the check runs show green");
-        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(new ListingPolicy.Change(Publishers.FILE, "modified")),
+        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(new Change(Publishers.FILE, Status.MODIFIED)),
                 true, false).decision(), "an author who is no admin on main now");
         assertEquals(ListingPolicy.Kind.HOLD, decide(false,
-                List.of(new ListingPolicy.Change(Publishers.FILE, "modified")), List.of()).decision());
-        assertEquals(ListingPolicy.Kind.HOLD, decide(true, List.of(new ListingPolicy.Change(Publishers.FILE,
-                "modified"), NEW_BOT), List.of()).decision());
+                List.of(new Change(Publishers.FILE, Status.MODIFIED)), List.of()).decision());
+        assertEquals(ListingPolicy.Kind.HOLD, decide(true, List.of(new Change(Publishers.FILE,
+                Status.MODIFIED), NEW_BOT), List.of()).decision());
     }
 
     @Test
     void an_entry_checked_against_old_ranks_merges_only_for_an_admin_of_main() {
-        ListingPolicy.Change edit = new ListingPolicy.Change("plugins/BotMakerDev__botmaker-sdk.json", "modified");
+        Change edit = new Change("plugins/BotMakerDev__botmaker-sdk.json", Status.MODIFIED);
         assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(edit), false, false).decision(),
                 "possibly passed as an admin demoted since");
         assertEquals(ListingPolicy.Kind.MERGE, decide(List.of(edit), false, true).decision());
@@ -124,24 +126,37 @@ class ListingPolicyTest {
     }
 
     @Test
-    void an_advisory_merges_for_an_admin_on_main_and_is_never_removed() {
-        ListingPolicy.Change filed = new ListingPolicy.Change("advisories/BMA-2026-0001.json", "added");
-        assertEquals(ListingPolicy.Kind.MERGE, decide(List.of(filed), false, true).decision());
-        assertEquals(ListingPolicy.Kind.MERGE, decide(List.of(new ListingPolicy.Change(
-                "advisories/BMA-2026-0001.json", "modified")), true, true).decision());
-        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(filed), true, false).decision(), "demoted since");
-        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(new ListingPolicy.Change(
-                "advisories/BMA-2026-0001.json", "removed")), true, true).decision());
-        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(new ListingPolicy.Change(
-                "advisories/notes.json", "added")), true, true).decision(), "not an advisory's name");
+    void a_change_reads_its_status_from_the_facts_and_a_word_it_does_not_know_counts_as_new() throws IOException {
+        ListingPolicy.Facts facts = ListingPolicy.Facts.read("""
+                {"author":"somedev","checksPassed":true,"publishersCurrent":true,
+                 "changes":[{"path":"bots/a__b.json","status":"copied"},{"path":"bots/a__b.json","status":"Modified"},
+                 {"path":"bots/a__b.json","status":"unchanged"},{"path":"bots/a__b.json"}]}
+                """);
+        assertEquals(List.of(Status.COPIED, Status.MODIFIED, Status.UNKNOWN, Status.UNKNOWN),
+                facts.changes().stream().map(Change::status).toList());
+        assertEquals(ListingPolicy.Kind.WAIT,
+                decide(true, List.of(new Change("bots/a__b.json", Status.UNKNOWN)), List.of(NOW, NOW, NOW)).decision());
     }
 
-    private static ListingPolicy.Decision decide(boolean green, List<ListingPolicy.Change> changes,
+    @Test
+    void an_advisory_merges_for_an_admin_on_main_and_is_never_removed() {
+        Change filed = new Change("advisories/BMA-2026-0001.json", Status.ADDED);
+        assertEquals(ListingPolicy.Kind.MERGE, decide(List.of(filed), false, true).decision());
+        assertEquals(ListingPolicy.Kind.MERGE, decide(List.of(new Change(
+                "advisories/BMA-2026-0001.json", Status.MODIFIED)), true, true).decision());
+        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(filed), true, false).decision(), "demoted since");
+        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(new Change(
+                "advisories/BMA-2026-0001.json", Status.REMOVED)), true, true).decision());
+        assertEquals(ListingPolicy.Kind.HOLD, decide(List.of(new Change(
+                "advisories/notes.json", Status.ADDED)), true, true).decision(), "not an advisory's name");
+    }
+
+    private static ListingPolicy.Decision decide(boolean green, List<Change> changes,
                                                  List<Instant> recent) {
         return ListingPolicy.decide(new ListingPolicy.Facts("somedev", green, NOW, changes, recent, true, true));
     }
 
-    private static ListingPolicy.Decision decide(List<ListingPolicy.Change> changes, boolean publishersCurrent,
+    private static ListingPolicy.Decision decide(List<Change> changes, boolean publishersCurrent,
                                                  boolean authorAdmin) {
         return ListingPolicy.decide(new ListingPolicy.Facts("somedev", true, NOW, changes, List.of(),
                 publishersCurrent, authorAdmin));
