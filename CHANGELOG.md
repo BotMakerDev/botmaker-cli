@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - Jackson is 2.22.4, the version Studio uses.
+- `CoreFeed.At`, `McpBridge.Upstream` and `AiTool.Connection.Http` print without their token.
 - A release's packages are built with tools of a fixed version, each checked against its sum.
 - The dnf and apt repositories take a release only when it is signed, its rpm included.
 - **A catalog entry is tied to its repository's GitHub id.** A new entry carries `repositoryId` and `ownerId`, written

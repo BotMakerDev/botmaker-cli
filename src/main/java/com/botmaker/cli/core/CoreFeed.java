@@ -77,6 +77,11 @@ public final class CoreFeed implements AutoCloseable {
         URI resolve(String path) {
             return root.resolve(path);
         }
+
+        @Override
+        public String toString() {
+            return "At[" + root + "]"; // never the token
+        }
     }
 
     private final InputStream body;

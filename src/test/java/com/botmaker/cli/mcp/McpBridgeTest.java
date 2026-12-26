@@ -563,4 +563,10 @@ class McpBridgeTest {
             }
         }
     }
+
+    @Test
+    void theCoreItBridgesToPrintsWithoutItsToken() {
+        assertEquals("Upstream[http://127.0.0.1:7/mcp]",
+                new McpBridge.Upstream(URI.create("http://127.0.0.1:7/mcp"), "a-token").toString());
+    }
 }

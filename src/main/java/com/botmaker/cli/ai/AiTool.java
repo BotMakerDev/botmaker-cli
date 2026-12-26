@@ -109,7 +109,12 @@ public enum AiTool {
         Path configDir();
 
         /** Studio's endpoint at {@code url}, which takes {@code token} as a bearer token. */
-        record Http(String url, String token, Path configDir) implements Connection {}
+        record Http(String url, String token, Path configDir) implements Connection {
+            @Override
+            public String toString() {
+                return "Http[" + url + "]"; // never the token
+            }
+        }
 
         /** A server the tool starts itself and speaks MCP to on its standard streams; the executable first. */
         record Stdio(List<String> command, Path configDir) implements Connection {

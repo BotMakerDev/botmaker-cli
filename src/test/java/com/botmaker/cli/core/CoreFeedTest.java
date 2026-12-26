@@ -192,4 +192,9 @@ class CoreFeedTest {
         exchange.close();
         return false;
     }
+
+    @Test
+    void whereTheCoreIsPrintsWithoutItsToken() {
+        assertEquals("At[http://127.0.0.1:7/]", new CoreFeed.At(URI.create("http://127.0.0.1:7/"), "a-token").toString());
+    }
 }

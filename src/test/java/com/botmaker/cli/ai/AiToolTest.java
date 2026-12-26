@@ -253,4 +253,10 @@ class AiToolTest {
         assertEquals(Optional.of(claude), AiTool.CLAUDE_CODE.locate("", home),
                 "a desktop-launched Studio's PATH often lacks ~/.local/bin");
     }
+
+    @Test
+    void aConnectionPrintsWithoutItsToken() {
+        assertEquals("Http[http://127.0.0.1:7/mcp]",
+                new AiTool.Connection.Http("http://127.0.0.1:7/mcp", "a-token", Path.of("config")).toString());
+    }
 }

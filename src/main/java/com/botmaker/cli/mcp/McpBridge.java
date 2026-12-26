@@ -62,7 +62,12 @@ import java.util.stream.Stream;
 public final class McpBridge {
 
     /** Where Studio listens and the token it wants; {@link #fromStudioConfig} reads them. */
-    public record Upstream(URI url, String token) {}
+    public record Upstream(URI url, String token) {
+        @Override
+        public String toString() {
+            return "Upstream[" + url + "]"; // never the token
+        }
+    }
 
     /**
      * How start_studio starts Studio: {@code command} run in {@code dir}, and {@code projectArg} the argument it takes
