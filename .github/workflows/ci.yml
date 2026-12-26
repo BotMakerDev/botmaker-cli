@@ -283,7 +283,7 @@ jobs:
             target/botmaker.deb
           if-no-files-found: error
 
-      # The SAME script release.sh calls to gate this release (check_changelog). One extractor, two readers
+      # The SAME script sluice calls to gate this release. One extractor, two readers
       # in two repositories: a release whose notes come from a different rule than the one that gated it can
       # pass the gate and then publish something else.
       - name: Extract the changelog section

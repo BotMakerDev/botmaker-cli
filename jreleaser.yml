@@ -1,8 +1,8 @@
 # JReleaser — what ONE release of this repository looks like.
 #
-# The split with the umbrella's release.sh is the whole design:
+# The split with sluice is the whole design:
 #
-#   * release.sh knows the CONSTELLATION — which of the eleven repositories changed, what each one's next
+#   * sluice knows the CONSTELLATION — which repositories changed, what each one's next
 #     version is, the order the tags go out in, and which upstream ref each downstream pins. Nothing in
 #     JReleaser can express that: its unit of work is one repository, one version, one release.
 #   * this file knows what a release IS — the tag, the GitHub Release, the notes and the assets on it.
@@ -51,7 +51,7 @@ release:
     name: botmaker-cli
     tagName: 'v{{projectVersion}}'
     releaseName: 'v{{projectVersion}}'
-    # release.sh created and pushed the tag, and that push is what started the workflow running this — so
+    # sluice created and pushed the tag, and that push is what started the workflow running this — so
     # there is nothing left to tag. The tag stays on the umbrella's side because tag ORDER across the
     # repositories is the one thing JReleaser has no way to express.
     skipTag: true
