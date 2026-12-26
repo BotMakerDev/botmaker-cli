@@ -65,7 +65,7 @@ public record NextVersion(String tag, Listing listing) {
             if (published(facts, repo, named)) return new NextVersion(named, Listing.EXISTING);
             Optional<String> at = host.tagCommit(named);
             if (at.isPresent() && !at.equals(head)) {
-                throw new Refusal("tag " + named + " exists at " + at.get() + ", not at HEAD, and has no published"
+                throw new Refusal(Refusal.Why.TAG_ELSEWHERE, "tag " + named + " exists at " + at.get() + ", not at HEAD, and has no published"
                         + " release. Check it out to publish it, or name another tag.");
             }
             return new NextVersion(named, Listing.NEW);

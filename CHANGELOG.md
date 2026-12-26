@@ -29,6 +29,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `plugin new` refuses a name that is no repository name, and `bot new` a name or package that Java cannot carry (`2fa`,
   `com.new`).
 - Removed, used by nothing: `Checks.LEFT_TO_THE_CATALOG`, `DerivedFacts.read`.
+- A publish that is refused says which refusal it is (`Refusal.Why`, on `Publish.Outcome.Refused` too), so a caller
+  with words of its own reads no message.
 
 ### Fixed
 

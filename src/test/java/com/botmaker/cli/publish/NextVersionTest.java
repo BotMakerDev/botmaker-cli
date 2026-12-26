@@ -102,7 +102,8 @@ class NextVersionTest {
         facts.release(REPO, "v1.6.0", "somedev");
         assertEquals(new NextVersion("v1.6.0", NextVersion.Listing.EXISTING),
                 decide(Level.PATCH, Optional.of("v1.6.0"), Optional.empty()));
-        assertThrows(Refusal.class, () -> decide(Level.PATCH, Optional.of("--upload-pack=x"), Optional.empty()));
+        assertEquals(Refusal.Why.OTHER, assertThrows(Refusal.class,
+                () -> decide(Level.PATCH, Optional.of("--upload-pack=x"), Optional.empty())).why());
     }
 
     @Test
@@ -111,7 +112,9 @@ class NextVersionTest {
         FakeRunner.git(dir, "tag", "v0.5.0");
         FakeRunner.git(dir, "tag", "v0.1.0");
         FakeRunner.commit(dir, "two");
-        assertThrows(Refusal.class, () -> decide(Level.PATCH, Optional.of("v0.5.0"), Optional.empty()));
+        Refusal refusal = assertThrows(Refusal.class,
+                () -> decide(Level.PATCH, Optional.of("v0.5.0"), Optional.empty()));
+        assertEquals(Refusal.Why.TAG_ELSEWHERE, refusal.why());
     }
 
     @Test

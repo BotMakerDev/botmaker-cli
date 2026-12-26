@@ -71,8 +71,13 @@ public final class Publish {
         /** {@code --dry-run}: what a real run would list, after the local check passed. */
         record WouldList(String repo, String tag, NextVersion.Listing listing) implements Outcome {}
 
-        /** Stopped, saying why and what to do. */
-        record Refused(String reason) implements Outcome {}
+        /** Stopped, saying why and what to do; {@code why} is for a caller with words of its own. */
+        record Refused(Refusal.Why why, String reason) implements Outcome {
+
+            public Refused(String reason) {
+                this(Refusal.Why.OTHER, reason);
+            }
+        }
     }
 
     /** Where Studio keeps a saved state: possibly broken code, never a release. */
@@ -107,7 +112,7 @@ public final class Publish {
             }
             return steps(request, listener, host);
         } catch (Refusal e) {
-            return new Outcome.Refused(e.getMessage());
+            return new Outcome.Refused(e.why(), e.getMessage());
         } catch (UncheckedIOException e) {
             return new Outcome.Refused("could not reach GitHub: " + e.getCause().getMessage());
         }
