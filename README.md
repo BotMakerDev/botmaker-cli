@@ -125,7 +125,7 @@ CLI, so until this version is released it runs that release's checks, which may 
 | check | passes when |
 |---|---|
 | `classpath` | the plugin's classpath resolves and every entry exists |
-| `contract-links` | every contract member the plugin's classes link exists in this build's contract — the check a host makes before loading it |
+| `contract-links` | every contract and bot-api member the plugin's classes link exists in this build's, and they supply every method its contract asks for — the check a host makes before loading it |
 | `loads` | a pom on the classpath sets `botmaker.plugin`, and the real loader constructs that plugin |
 | `declared` | every pom naming a plugin names one a host loads (one per jar, a `public final` direct `DeclaredPlugin`, each coordinate once), and a catalog entry's plugin is the one with its coordinate |
 | `palette` | `catalog().problems()` is empty and every entry names a real public member |
