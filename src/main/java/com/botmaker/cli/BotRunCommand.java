@@ -64,6 +64,10 @@ final class BotRunCommand implements Callable<Integer> {
                     + "is given. Repeatable.")
     private List<String> pins = new ArrayList<>();
 
+    @Option(names = "--wait", description = "With --runs: a run that finds no free row waits for one, and starts "
+            + "by itself once it can, while BotMaker's core is up. Not with --all-or-none.")
+    private boolean wait;
+
     @Option(names = {"-y", "--yes"}, description = "With --runs: start what can run without asking.")
     private boolean yes;
 
@@ -71,8 +75,8 @@ final class BotRunCommand implements Callable<Integer> {
     public Integer call() {
         Path bot = folder == null ? Path.of("") : folder;
         if (runs != null) return several(bot, System.out, System.err);
-        if (dryRun || allOrNone || !pins.isEmpty() || yes) {
-            System.err.println("--dry-run, --all-or-none, --pin and --yes go with --runs.");
+        if (dryRun || allOrNone || !pins.isEmpty() || yes || wait) {
+            System.err.println("--dry-run, --all-or-none, --pin, --wait and --yes go with --runs.");
             return BotRun.End.REFUSED.code();
         }
         try (CoreTools core = CoreTools.onThisComputer()) {
@@ -94,6 +98,10 @@ final class BotRunCommand implements Callable<Integer> {
             err.println("--runs starts the bot's main, not a declared run.");
             return SeveralStart.End.REFUSED.code();
         }
+        if (wait && allOrNone) {
+            err.println("--wait starts runs one by one, --all-or-none all at once: give one of them.");
+            return SeveralStart.End.REFUSED.code();
+        }
         BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
         try (CoreTools core = CoreTools.onThisComputer()) {
             SeveralStart start = new SeveralStart(core, out, err, question -> {
@@ -103,7 +111,7 @@ final class BotRunCommand implements Callable<Integer> {
                 if (answer == null) err.println("(no answer: --yes starts without asking)");
                 return answer != null && List.of("y", "yes").contains(answer.strip().toLowerCase(Locale.ROOT));
             });
-            return start.start(bot, new SeveralStart.Ask(runs, dryRun, allOrNone, pins, yes)).code();
+            return start.start(bot, new SeveralStart.Ask(runs, dryRun, allOrNone, pins, yes, wait)).code();
         }
     }
 }

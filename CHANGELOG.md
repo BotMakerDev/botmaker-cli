@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **`botmaker bot run --runs N --wait`**: a run that finds no free account or device waits for one in BotMaker's core,
+  and starts by itself once it can. The command ends once the first runs have started.
+
 ### Changed
 
 - **A slow start of several runs is waited for.** After five minutes `botmaker bot run` says that the runs are still

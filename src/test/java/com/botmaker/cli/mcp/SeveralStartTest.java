@@ -24,7 +24,7 @@ class SeveralStartTest {
     private final ByteArrayOutputStream err = new ByteArrayOutputStream();
 
     /** A core whose {@code run_bot} counts {@code canRun} of what is asked, and starts as many. */
-    private static final class FakeCore implements CoreTools {
+    private static class FakeCore implements CoreTools {
         final List<Map<String, Object>> runBot = new ArrayList<>();
         final int canRun;
 
@@ -59,8 +59,8 @@ class SeveralStartTest {
     void theCountIsShownAndAskedBeforeTheStartWithThePinsBoth(@TempDir Path bot) {
         FakeCore core = new FakeCore(1);
         List<String> asked = new ArrayList<>();
-        SeveralStart.End end = start(core, bot, new SeveralStart.Ask(2, false, false, List.of("INSTANCE=ld-1"), false),
-                true, asked);
+        SeveralStart.End end = start(core, bot,
+                new SeveralStart.Ask(2, false, false, List.of("INSTANCE=ld-1"), false, false), true, asked);
 
         assertEquals(SeveralStart.End.STARTED, end);
         assertEquals(List.of("Start 1 run? [y/N] "), asked);
@@ -76,17 +76,17 @@ class SeveralStartTest {
         FakeCore counted = new FakeCore(2);
         List<String> asked = new ArrayList<>();
         assertEquals(SeveralStart.End.STARTED,
-                start(counted, bot, new SeveralStart.Ask(2, true, false, List.of(), false), true, asked));
+                start(counted, bot, new SeveralStart.Ask(2, true, false, List.of(), false, false), true, asked));
         assertEquals(1, counted.runBot.size(), "a dry run starts nothing");
 
         FakeCore declined = new FakeCore(2);
         assertEquals(SeveralStart.End.NONE_STARTED,
-                start(declined, bot, new SeveralStart.Ask(2, false, false, List.of(), false), false, asked));
+                start(declined, bot, new SeveralStart.Ask(2, false, false, List.of(), false, false), false, asked));
         assertEquals(1, declined.runBot.size(), "declined: only counted");
 
         FakeCore yes = new FakeCore(2);
         assertEquals(SeveralStart.End.STARTED,
-                start(yes, bot, new SeveralStart.Ask(2, false, false, List.of(), true), false, asked));
+                start(yes, bot, new SeveralStart.Ask(2, false, false, List.of(), true, false), false, asked));
         assertEquals(2, yes.runBot.size());
         assertEquals(List.of("Start 2 runs? [y/N] "), asked, "only the declined start asked");
     }
@@ -94,7 +94,7 @@ class SeveralStartTest {
     @Test
     void allOrNoneThatFallsShortStartsNothingAndExitsThreeAndNoneThatCanRunExitsOne(@TempDir Path bot) {
         FakeCore shortOne = new FakeCore(1);
-        SeveralStart.End end = start(shortOne, bot, new SeveralStart.Ask(2, false, true, List.of(), true), true,
+        SeveralStart.End end = start(shortOne, bot, new SeveralStart.Ask(2, false, true, List.of(), true, false), true,
                 new ArrayList<>());
         assertEquals(SeveralStart.End.SHORT, end);
         assertEquals(3, end.code());
@@ -102,7 +102,25 @@ class SeveralStartTest {
 
         FakeCore none = new FakeCore(0);
         assertEquals(SeveralStart.End.NONE_STARTED,
-                start(none, bot, new SeveralStart.Ask(2, false, false, List.of(), true), true, new ArrayList<>()));
+                start(none, bot, new SeveralStart.Ask(2, false, false, List.of(), true, false), true,
+                        new ArrayList<>()));
         assertEquals(1, none.runBot.size());
+    }
+
+    @Test
+    void askedToWaitItStartsWithNoneFreeAndSaysWhatWaits(@TempDir Path bot) {
+        FakeCore none = new FakeCore(0) {
+            @Override
+            public Answer call(String tool, Map<String, Object> arguments, Wait wait) {
+                Answer answer = super.call(tool, arguments, wait);
+                return !arguments.containsKey("wait_for_free") ? answer
+                        : new Answer("0 of 2 started: 2 wait, and start by themselves once they can.", false);
+            }
+        };
+        List<String> asked = new ArrayList<>();
+        assertEquals(SeveralStart.End.STARTED,
+                start(none, bot, new SeveralStart.Ask(2, false, false, List.of(), false, true), true, asked));
+        assertEquals(List.of("Start 0 runs, and let 2 wait? [y/N] "), asked);
+        assertTrue(err.toString(StandardCharsets.UTF_8).contains("starts by itself"));
     }
 }

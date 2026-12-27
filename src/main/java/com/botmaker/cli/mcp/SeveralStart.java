@@ -24,7 +24,7 @@ public final class SeveralStart {
 
     /** How a start of several runs ended, and the exit code the command ends with. */
     public enum End {
-        /** The runs started, or a dry run said how many could. */
+        /** The runs started or wait to, or a dry run said how many could. */
         STARTED(0),
         /** None started: none could, the core refused, or the start was declined. */
         NONE_STARTED(1),
@@ -52,8 +52,9 @@ public final class SeveralStart {
      * @param allOrNone start none unless all can
      * @param pins      each {@code [run:]pool=value}, as the core reads them
      * @param yes       start without asking
+     * @param waits     a run that finds no free row waits for one in the core, and starts by itself once it can
      */
-    public record Ask(int runs, boolean dryRun, boolean allOrNone, List<String> pins, boolean yes) {
+    public record Ask(int runs, boolean dryRun, boolean allOrNone, List<String> pins, boolean yes, boolean waits) {
         public Ask {
             pins = pins == null ? List.of() : List.copyOf(pins);
         }
@@ -68,6 +69,9 @@ public final class SeveralStart {
     /** {@code run_bot}'s first words for a dry run, and for a start: {@code RunTools.several}. */
     private static final Pattern COUNTED = Pattern.compile("(\\d+) of (\\d+) can run\\b.*", Pattern.DOTALL);
     private static final Pattern STARTED = Pattern.compile("(\\d+) of (\\d+) started\\b.*", Pattern.DOTALL);
+
+    /** What a start says of the runs that wait: {@code PooledRuns.Outcome.words}. */
+    private static final Pattern WAIT = Pattern.compile("\\b\\d+ waits?, and starts? by");
 
     private final CoreTools tools;
     private final PrintStream out;
@@ -112,7 +116,7 @@ public final class SeveralStart {
         if (!can.matches()) throw new IOException("this core's run_bot has no dry run: it is older than this command.");
         int canRun = Integer.parseInt(can.group(1));
         if (ask.dryRun()) return End.STARTED;
-        if (canRun == 0) {
+        if (canRun == 0 && !ask.waits()) {
             err.println("None can run: nothing started.");
             return End.NONE_STARTED;
         }
@@ -121,13 +125,14 @@ public final class SeveralStart {
                     + "started.");
             return End.SHORT;
         }
-        if (!ask.yes() && !confirm.yes("Start " + canRun + (canRun == 1 ? " run" : " runs") + "? [y/N] ")) {
+        if (!ask.yes() && !confirm.yes(question(ask, canRun))) {
             err.println("Nothing started.");
             return End.NONE_STARTED;
         }
 
         Map<String, Object> start = arguments(folder, ask);
         if (ask.allOrNone()) start.put("all_or_none", true);
+        if (ask.waits()) start.put("wait_for_free", true);
         CoreTools.Answer started = tools.call("run_bot", start);
         if (started.error()) {
             err.println(started.text());
@@ -139,9 +144,20 @@ public final class SeveralStart {
         if (!went.matches()) throw new IOException("this core's run_bot did not say what started.");
         int startedRuns = Integer.parseInt(went.group(1));
         if (ask.allOrNone() && startedRuns < ask.runs()) return End.SHORT;
-        if (startedRuns == 0) return End.NONE_STARTED;
+        boolean waits = ask.waits() && WAIT.matcher(started.text()).find();
+        if (waits) {
+            err.println("What waits starts by itself while BotMaker's core is up: end it in BotMaker, or with the "
+                    + "MCP's stop {run_id: all}.");
+        }
+        if (startedRuns == 0) return waits ? End.STARTED : End.NONE_STARTED;
         err.println("The runs go on after this command: stop them in BotMaker, or with the MCP's stop {run_id: all}.");
         return End.STARTED;
+    }
+
+    private static String question(Ask ask, int canRun) {
+        int wait = ask.waits() ? ask.runs() - canRun : 0;
+        String start = "Start " + canRun + (canRun == 1 ? " run" : " runs");
+        return start + (wait > 0 ? ", and let " + wait + " wait" : "") + "? [y/N] ";
     }
 
     /**
