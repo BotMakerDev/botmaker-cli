@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **A slow start of several runs is waited for.** After five minutes `botmaker bot run` says that the runs are still
+  starting, and goes on waiting, instead of failing while they start anyway.
 - **`botmaker mcp-bridge` can be told which bot it works on**, by `BOTMAKER_BOT`, the bot's folder. Calls that name no
   project then go to that bot, whichever one Studio shows. An explore crew's workers are started this way.
 - Jackson is 2.22.4, the version Studio uses.

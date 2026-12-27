@@ -58,11 +58,14 @@ public interface CoreTools extends AutoCloseable {
         return call(tool, arguments, Wait.PLUGIN);
     }
 
-    /** The longest a call waits for its answer, by what the core does before it gives one. */
+    /**
+     * The longest a call waits for its answer, by what the core does before it gives one. {@link #SEVERAL_RUNS} alone
+     * says then that it still waits, and does: a start given up on would be asked for twice.
+     */
     enum Wait {
         /** The bot's libraries may have to be downloaded: the core's {@code CoreClient.OPEN_TIMEOUT}. */
         LIBRARIES(Duration.ofMinutes(10)),
-        /** The bot is compiled before its runs start: the core's {@code CoreClient.SEVERAL_TIMEOUT}. */
+        /** The bot is compiled before its runs start: the core's {@code CoreClient.SEVERAL_STILL}. */
         SEVERAL_RUNS(Duration.ofMinutes(5)),
         /** A plugin's tool works as long as it needs: the core's {@code ServedTools.CALL_TIMEOUT}. */
         PLUGIN(Duration.ofMinutes(15)),
@@ -153,7 +156,9 @@ public interface CoreTools extends AutoCloseable {
             lines.add((JSON.writeValueAsString(request) + "\n").getBytes(StandardCharsets.UTF_8));
             JsonNode reply;
             try {
-                reply = answer.get(wait.longest().toSeconds(), TimeUnit.SECONDS);
+                reply = wait == Wait.SEVERAL_RUNS
+                        ? awaited(answer, wait.longest(), () -> System.err.println("Still starting the runs…"))
+                        : answer.get(wait.longest().toSeconds(), TimeUnit.SECONDS);
             } catch (TimeoutException e) {
                 throw new IOException(tool + " got no answer within " + wait.longest().toSeconds()
                         + " s; it may still go on in the core");
@@ -173,6 +178,18 @@ public interface CoreTools extends AutoCloseable {
             }
             return new Answer(text.toString(), reply.at("/result/isError").asBoolean(false),
                     reply.path("result").path("_meta").path(McpBridge.UNREACHED).asBoolean(false));
+        }
+
+        /** {@code answer} however long it takes, {@code still} run each {@code every} without it. */
+        static <T> T awaited(CompletableFuture<T> answer, Duration every, Runnable still)
+                throws InterruptedException, ExecutionException {
+            while (true) {
+                try {
+                    return answer.get(every.toMillis(), TimeUnit.MILLISECONDS);
+                } catch (TimeoutException slow) {
+                    still.run();
+                }
+            }
         }
 
         /**

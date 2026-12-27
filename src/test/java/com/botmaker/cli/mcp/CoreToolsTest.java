@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,6 +36,18 @@ class CoreToolsTest {
         assertEquals(Duration.ofSeconds(60), longest("run_bot", Map.of("project", "/bots/a")));
         assertEquals(Duration.ofSeconds(60), longest("read_trace", Map.of()));
         assertEquals(Duration.ofMinutes(15), CoreTools.Wait.PLUGIN.longest());
+    }
+
+    @Test
+    void aSlowStartOfSeveralRunsIsWaitedFor() throws Exception {
+        CompletableFuture<String> answer = new CompletableFuture<>();
+        AtomicInteger said = new AtomicInteger();
+
+        assertEquals("2 of 2 started", CoreTools.Bridged.awaited(answer, Duration.ofMillis(5), () -> {
+            if (said.incrementAndGet() == 3) answer.complete("2 of 2 started");
+        }));
+
+        assertEquals(3, said.get());
     }
 
     private static Duration longest(String tool, Map<String, Object> arguments) {
