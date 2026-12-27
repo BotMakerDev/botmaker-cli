@@ -26,7 +26,8 @@ import java.util.concurrent.Callable;
                 + "[\"mcp-bridge\"]}. Forwards to BotMaker's core on this computer, starting it as the last Studio "
                 + "did when none runs, reads its endpoint and token from mcp.json, and tells the client when "
                 + "Studio's tools come and go. Its start_studio tool starts Studio the way --umbrella or --studio "
-                + "says.",
+                + "says. With $BOTMAKER_BOT set to a bot's folder, calls that name no project act on that bot, "
+                + "whichever one Studio shows.",
         mixinStandardHelpOptions = true)
 final class McpBridgeCommand implements Callable<Integer> {
 
@@ -42,8 +43,13 @@ final class McpBridgeCommand implements Callable<Integer> {
 
     @Override
     public Integer call() throws IOException {
-        McpBridge.onThisComputer(launch(), System.in, System.out, Duration.ofSeconds(2)).run();
+        McpBridge.onThisComputer(launch(), bot(), System.in, System.out, Duration.ofSeconds(2)).run();
         return 0;
+    }
+
+    /** The bot this session works on, from {@code $BOTMAKER_BOT}; empty, it follows Studio. */
+    private static Optional<Path> bot() {
+        return Optional.ofNullable(System.getenv(McpBridge.BOT_ENV)).filter(named -> !named.isBlank()).map(Path::of);
     }
 
     /** The checkout first, as {@code plugin run} launches Studio; none of them, start_studio says how to give one. */

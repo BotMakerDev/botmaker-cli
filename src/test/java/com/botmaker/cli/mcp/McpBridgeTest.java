@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The bridge against a fake Studio that starts late, stops, and comes back with new sessions. */
@@ -192,6 +193,16 @@ class McpBridgeTest {
         Path sandbox = dir.resolve("sandbox");
         assertEquals(sandbox.resolve("core"), McpBridge.coreFor(McpBridge.environment(sandbox.toString(), true), own));
         assertEquals(own, McpBridge.coreFor(McpBridge.environment("", true), own));
+    }
+
+    @Test
+    void aBotsFolderComesBackFromItsHeader() {
+        Path bot = Path.of("/bots/Épée x Bâton");
+        String header = McpBridge.botHeader(bot);
+        assertTrue(header.chars().allMatch(c -> c > ' ' && c < 127), header);
+        assertEquals(bot, McpBridge.botOf(header));
+        assertThrows(IllegalArgumentException.class, () -> McpBridge.botOf("not a folder"));
+        assertThrows(IllegalArgumentException.class, () -> McpBridge.botOf("nowhere:/bots/a"));
     }
 
     @Test

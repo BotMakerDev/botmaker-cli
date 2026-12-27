@@ -23,6 +23,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
@@ -136,6 +137,13 @@ public final class McpBridge {
     /** {@code CoreServer.INFO}: what a core is, its clients counted. */
     static final String INFO = "/core";
     private static final String SESSION = "Mcp-Session-Id";
+    /**
+     * The header that tells the core which bot a session works on from its start, as {@link #botHeader} writes it. It
+     * opens nothing and holds nothing: the bot is another's, an explore run's for one of its workers.
+     */
+    public static final String BOT = "Botmaker-Bot";
+    /** The variable that gives {@code botmaker mcp-bridge} that bot's folder; unset, the session follows Studio. */
+    public static final String BOT_ENV = "BOTMAKER_BOT";
     /** Studio's {@code McpEndpoint.HELLO}. */
     static final String HELLO = "/mcp-hello";
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -144,6 +152,8 @@ public final class McpBridge {
     private volatile Supplier<Optional<Upstream>> upstream;
     private final Optional<Launch> launch;
     private volatile CoreStart coreStart;
+    /** The bot this session works on until it opens or shows another; empty, it follows Studio. */
+    private final Optional<Path> bot;
     /**
      * The user's own core folder for {@link #onThisComputer}, null for a bridge that never moves: start_studio moves
      * the core it talks to into the sandbox home it is given, and back here when it is given none.
@@ -219,16 +229,23 @@ public final class McpBridge {
     /** @param coreStart starts BotMaker's core when a client's request finds none answering */
     public McpBridge(Supplier<Optional<Upstream>> upstream, Optional<Launch> launch, CoreStart coreStart,
             InputStream in, OutputStream out, Duration poll) {
-        this(upstream, launch, coreStart, null, in, out, poll);
+        this(upstream, launch, coreStart, null, Optional.empty(), in, out, poll);
+    }
+
+    /** @param bot the folder of the bot the session's calls naming none mean, open or not ({@link #BOT}) */
+    public McpBridge(Supplier<Optional<Upstream>> upstream, Optional<Launch> launch, Optional<Path> bot,
+            InputStream in, OutputStream out, Duration poll) {
+        this(upstream, launch, CoreStart.NONE, null, bot, in, out, poll);
     }
 
     private McpBridge(Supplier<Optional<Upstream>> upstream, Optional<Launch> launch, CoreStart coreStart,
-            Path ownCore, InputStream in, OutputStream out, Duration poll) {
+            Path ownCore, Optional<Path> bot, InputStream in, OutputStream out, Duration poll) {
         this.upstream = upstream;
         this.launch = launch;
         this.coreStart = coreStart;
         this.ownCore = ownCore;
         this.followed = ownCore;
+        this.bot = bot;
         this.in = in;
         this.out = out;
         this.poll = poll;
@@ -239,8 +256,28 @@ public final class McpBridge {
      * answers, and moved to a sandbox's core once start_studio is given its home.
      */
     public static McpBridge onThisComputer(Optional<Launch> launch, InputStream in, OutputStream out, Duration poll) {
+        return onThisComputer(launch, Optional.empty(), in, out, poll);
+    }
+
+    /** As {@link #onThisComputer(Optional, InputStream, OutputStream, Duration)}, its session working on {@code bot}. */
+    public static McpBridge onThisComputer(Optional<Launch> launch, Optional<Path> bot, InputStream in,
+            OutputStream out, Duration poll) {
         Path dir = coreDir();
-        return new McpBridge(fromStudioConfig(dir), launch, coreProcess(dir, launch), dir, in, out, poll);
+        return new McpBridge(fromStudioConfig(dir), launch, coreProcess(dir, launch), dir, bot, in, out, poll);
+    }
+
+    /** {@code bot}'s folder as {@link #BOT} carries it: a URI, since a header takes ASCII only. */
+    static String botHeader(Path bot) {
+        return bot.toAbsolutePath().normalize().toUri().toASCIIString();
+    }
+
+    /** The folder {@link #BOT}'s value names. Throws {@link IllegalArgumentException} for one it does not write. */
+    public static Path botOf(String header) {
+        try {
+            return Path.of(URI.create(header)).toAbsolutePath().normalize();
+        } catch (FileSystemNotFoundException elsewhere) {
+            throw new IllegalArgumentException(elsewhere);
+        }
     }
 
     /**
@@ -914,6 +951,7 @@ public final class McpBridge {
                 .header("Accept", "application/json, text/event-stream")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         if (session != null) request.header(SESSION, session);
+        bot.ifPresent(folder -> request.header(BOT, botHeader(folder)));
         if (protocol != null) request.header("MCP-Protocol-Version", protocol);
         if (timeout != null) request.timeout(timeout);
         return request.build();

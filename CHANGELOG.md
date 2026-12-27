@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- **`botmaker mcp-bridge` can be told which bot it works on**, by `BOTMAKER_BOT`, the bot's folder. Calls that name no
+  project then go to that bot, whichever one Studio shows. An explore crew's workers are started this way.
 - Jackson is 2.22.4, the version Studio uses.
 - `CoreFeed.At`, `McpBridge.Upstream` and `AiTool.Connection.Http` print without their token.
 - A release's packages are built with tools of a fixed version, each checked against its sum.
