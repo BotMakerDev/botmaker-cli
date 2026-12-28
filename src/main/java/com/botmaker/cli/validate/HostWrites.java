@@ -17,6 +17,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /** What a host can write as Java, by itself or through what the loaded plugins declare: the rule of every check. */
@@ -27,7 +28,7 @@ final class HostWrites {
      * Studio's grammar does (its {@code ValueContainer.ALL}); their type arguments are what must be writable.
      */
     private static final List<Class<?>> CONTAINERS = List.of(List.class, Map.class, Set.class,
-            Deque.class, Map.Entry.class);
+            Deque.class, Map.Entry.class, Optional.class);
 
     private HostWrites() {
     }

@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `plugin check` knows that a host writes an `Optional` by itself, as it does a list or a map.
 - **`botmaker bot run --runs N --wait`**: a run that finds no free account or device waits for one in BotMaker's core,
   and starts by itself once it can. The command ends once the first runs have started.
 
